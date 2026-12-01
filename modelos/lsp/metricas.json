@@ -1,0 +1,226 @@
+{
+ "protocolo": "videos de prueba apartados antes de elegir modelo y vocabulario; no garantiza personas distintas",
+ "clips_totales": 3289,
+ "videos": 29,
+ "videos_prueba": [
+  "dgi156/Historias vinetas (11)",
+  "dgi156/Historias vinetas (14)",
+  "dgi156/Historias vinetas (18)",
+  "dgi156/Historias vinetas (2)",
+  "dgi156/Historias vinetas (3)",
+  "dgi156/Historias vinetas (4)",
+  "dgi156/Historias vinetas (5)"
+ ],
+ "excluidas_de_antemano": [
+  "AH",
+  "AHÍ",
+  "CÓMO",
+  "ELLA",
+  "ESE",
+  "G-R",
+  "QUÉ",
+  "SÍ",
+  "TÚ",
+  "YO",
+  "ÉL"
+ ],
+ "candidatas": [
+  "PENSAR",
+  "MUJER",
+  "HOMBRE",
+  "NO",
+  "DOS",
+  "CAMINAR",
+  "BIEN",
+  "YA",
+  "CASA",
+  "MAMÁ",
+  "LUEGO",
+  "DECIR",
+  "MEJOR",
+  "OTRA_VEZ",
+  "VER",
+  "SENTIR",
+  "OTRO",
+  "CASAR",
+  "PREGUNTAR",
+  "UNO",
+  "HACER",
+  "ADIVINA"
+ ],
+ "comparacion_modelos_desarrollo": {
+  "mlp_ubicacion": {
+   "n": 772,
+   "exactitud": 0.249,
+   "recall_macro": 0.238
+  },
+  "tcn_sin_ubicacion": {
+   "n": 772,
+   "exactitud": 0.273,
+   "recall_macro": 0.265
+  },
+  "tcn_ubicacion": {
+   "n": 772,
+   "exactitud": 0.266,
+   "recall_macro": 0.248
+  },
+  "gru_ubicacion": {
+   "n": 772,
+   "exactitud": 0.259,
+   "recall_macro": 0.253
+  },
+  "tcn_preentrenada": {
+   "n": 772,
+   "exactitud": 0.267,
+   "recall_macro": 0.261
+  }
+ },
+ "modelo_elegido": "tcn_sin_ubicacion",
+ "vocabularios_desarrollo": {
+  "5": {
+   "vocabulario": [
+    "ADIVINA",
+    "CASA",
+    "CAMINAR",
+    "MUJER",
+    "MEJOR"
+   ],
+   "epocas": 27,
+   "n": 186,
+   "exactitud": 0.747,
+   "recall_macro": 0.744
+  },
+  "8": {
+   "vocabulario": [
+    "ADIVINA",
+    "CASA",
+    "CAMINAR",
+    "MUJER",
+    "MEJOR",
+    "PENSAR",
+    "OTRA_VEZ",
+    "CASAR"
+   ],
+   "epocas": 33,
+   "n": 319,
+   "exactitud": 0.621,
+   "recall_macro": 0.637
+  },
+  "10": {
+   "vocabulario": [
+    "ADIVINA",
+    "CASA",
+    "CAMINAR",
+    "MUJER",
+    "MEJOR",
+    "PENSAR",
+    "OTRA_VEZ",
+    "CASAR",
+    "LUEGO",
+    "OTRO"
+   ],
+   "epocas": 34,
+   "n": 365,
+   "exactitud": 0.526,
+   "recall_macro": 0.517
+  }
+ },
+ "nota_seleccion": "las cifras de desarrollo son optimistas porque se usaron para elegir; la referencia es la prueba final",
+ "vocabulario": [
+  "ADIVINA",
+  "CASA",
+  "CAMINAR",
+  "MUJER",
+  "MEJOR"
+ ],
+ "validacion": {
+  "n": 186,
+  "exactitud": 0.747,
+  "recall_macro": 0.744
+ },
+ "prueba_final": {
+  "n": 69,
+  "exactitud": 0.783,
+  "recall_macro": 0.698,
+  "intervalo95_exactitud": [
+   0.672,
+   0.864
+  ],
+  "azar": 0.2,
+  "rechazo": {
+   "umbral": 0.4,
+   "cobertura_senas": 0.754,
+   "precision_aceptadas": 0.14,
+   "falsas_en_otras": 0.513
+  },
+  "por_clase": {
+   "ADIVINA": {
+    "n": 7,
+    "recall": 0.571
+   },
+   "CASA": {
+    "n": 7,
+    "recall": 0.857
+   },
+   "CAMINAR": {
+    "n": 11,
+    "recall": 0.727
+   },
+   "MUJER": {
+    "n": 42,
+    "recall": 0.833
+   },
+   "MEJOR": {
+    "n": 2,
+    "recall": 0.5
+   }
+  },
+  "confusion": [
+   [
+    4,
+    3,
+    0,
+    0,
+    0
+   ],
+   [
+    0,
+    6,
+    0,
+    0,
+    1
+   ],
+   [
+    0,
+    1,
+    8,
+    2,
+    0
+   ],
+   [
+    0,
+    2,
+    4,
+    35,
+    1
+   ],
+   [
+    0,
+    1,
+    0,
+    0,
+    1
+   ]
+  ],
+  "sin_historial": {
+   "n": 69,
+   "exactitud": 0.783,
+   "recall_macro": 0.698
+  }
+ },
+ "objetivo_85_alcanzado": false,
+ "segundos": 505,
+ "entrenamientos_recuperados": 0,
+ "aceptado": true,
+ "diferencia_onnx": 7.152557373046875e-07
+}

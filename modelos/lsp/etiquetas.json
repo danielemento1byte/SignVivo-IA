@@ -1,0 +1,18 @@
+{
+ "version": 2,
+ "etiquetas": [
+  "ADIVINA",
+  "CASA",
+  "CAMINAR",
+  "MUJER",
+  "MEJOR",
+  "_OTRA"
+ ],
+ "umbral": 0.4,
+ "pasos": 32,
+ "dimension": 352,
+ "ubicacion": false,
+ "aceptado": true,
+ "exactitud": 0.783,
+ "corpus": "PUCP-DGI156 y Aprendo en Casa (CC0 1.0)"
+}

@@ -1,0 +1,52 @@
+{
+  "equipo": "AMD64 Family 23 Model 104 Stepping 1, AuthenticAMD",
+  "nucleos_logicos": 16,
+  "memoria_inicial_mb": 33,
+  "importar_s": 2.47,
+  "detector_normal_con_mano_ms": {
+    "p50": 100.9,
+    "p95": 114.3
+  },
+  "detector_normal_cuadros_con_mano": "60/60",
+  "detector_eco_con_mano_ms": {
+    "p50": 72.0,
+    "p95": 83.9
+  },
+  "detector_eco_cuadros_con_mano": "60/60",
+  "detector_sin_manos_ms": {
+    "p50": 52.2,
+    "p95": 56.9
+  },
+  "asl_clasificador_ms": {
+    "p50": 18.4,
+    "p95": 18.9
+  },
+  "preparar_15_senas_s": 0.74,
+  "clasificar_sena_fija_ms": {
+    "p50": 1.7,
+    "p95": 2.2
+  },
+  "clasificar_sena_movimiento_ms": {
+    "p50": 38.7,
+    "p95": 43.6
+  },
+  "camara_normal": {
+    "primer_cuadro_s": 2.25,
+    "fps": 10.5,
+    "proceso_ms_p50": 58.2,
+    "cpu_equipo_%": 4.9,
+    "cuadros_con_manos": 0,
+    "brillo_medio": 11,
+    "error": ""
+  },
+  "camara_eco": {
+    "primer_cuadro_s": 1.74,
+    "fps": 9.7,
+    "proceso_ms_p50": 54.5,
+    "cpu_equipo_%": 4.5,
+    "cuadros_con_manos": 0,
+    "brillo_medio": 13,
+    "error": ""
+  },
+  "memoria_final_mb": 151
+}

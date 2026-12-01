@@ -1,0 +1,23 @@
+# credenciales: nunca versionar
+*token*
+*Token*
+*TOKEN*
+kaggle.json
+.kaggle/
+access_token*
+.env
+.env.*
+*.key
+*.pem
+# entornos, caches y datos personales
+.venv/
+__pycache__/
+.pytest_cache/
+*.pyc
+datos/
+*.log
+*.zip
+dist/
+cloud/salidas/
+*.mp4
+*.avi
