@@ -21,4 +21,6 @@ no se usó.
 
 La lista de palabras para sugerencias (`senaviva/spelling.py`) es propia.
 
-El código propio de SeñaViva AI se publica bajo licencia MIT (`LICENSE`).
+El código propio de SeñaViva AI se publica bajo licencia MIT (`LICENSE`), que no cubre el código heredado
+de `senaviva/asl/` (MIT propia), los pesos y la lámina ASL (`modelos/asl/LICENCIA.md`, GPL-2.0), ni datos y
+dependencias.
