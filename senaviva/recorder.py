@@ -4,7 +4,8 @@ import numpy as np
 from .segmentation import MotionSegmenter
 
 COUNTDOWN = 2.5
-STATIC_SECONDS = 1.6
+NEXT_COUNTDOWN = 1.2      # entre un ejemplo y el siguiente
+STATIC_SECONDS = 1.1
 CALIBRATION_SECONDS = 3.0
 DYNAMIC_TIMEOUT = 7.0
 MIN_VISIBLE = .6
@@ -40,12 +41,13 @@ class Recorder:
         if self._start is None:
             self._restart(now)
         elapsed = now - self._start
+        countdown = NEXT_COUNTDOWN if self.samples and self.kind == 'fija' else COUNTDOWN
         count = '' if self.kind == 'calibrar' else f'Ejemplo {len(self.samples) + 1}/{self.repetitions}. '
-        if elapsed < COUNTDOWN:
+        if elapsed < countdown:
             what = ('Abre la mano frente a la cámara' if self.kind == 'calibrar'
                     else 'Prepara la seña' if self.kind == 'fija'
                     else 'Manos quietas en la posición inicial')
-            self.message = f'{count}{what}… {COUNTDOWN - elapsed:.0f}'
+            self.message = f'{count}{what}… {countdown - elapsed:.0f}'
             if self.kind == 'movimiento':
                 self._segmenter.update(iso, now)
                 self._segmenter.reset()
@@ -56,14 +58,14 @@ class Recorder:
             segment = self._segmenter.update(iso, now)
             if segment:
                 self._accept(segment.frames, now)
-            elif elapsed > COUNTDOWN + DYNAMIC_TIMEOUT:
+            elif elapsed > countdown + DYNAMIC_TIMEOUT:
                 self.problem = 'No se detectó movimiento completo; repite.'
                 self._restart(now)
             return self.done
         seconds = CALIBRATION_SECONDS if self.kind == 'calibrar' else STATIC_SECONDS
         self.message = f'{count}Grabando, mantén la posición…'
         self._frames.append(np.array(iso, np.float32))
-        if elapsed >= COUNTDOWN + seconds:
+        if elapsed >= countdown + seconds:
             self._accept(np.stack(self._frames), now)
         return self.done
 

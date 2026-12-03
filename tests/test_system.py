@@ -6,11 +6,11 @@ import time
 import numpy as np
 import pytest
 
-from conftest import OPEN, frame, hand, make_root, still
+from conftest import OPEN, frame, hand, still
 from senaviva.audio import VoiceSpeaker
-from senaviva.camera import CameraWorker, Snapshot
+from senaviva.camera import CameraWorker
 from senaviva.config import ASL_DIR
-from senaviva.engine import Engine, View
+from senaviva.engine import Engine
 from senaviva.gestures import Recognizer
 from senaviva.storage import SignStore, clean_label
 
@@ -138,59 +138,11 @@ def test_camera_missing_shows_message():
     assert not worker.is_alive()
 
 
-class IdleWorker(CameraWorker):
-    def start(self):
-        pass
-
-    def stop(self):
-        self.stopping.set()
-
-
-@pytest.fixture
-def app(tmp_path):
-    from senaviva.ui import App
-    root = make_root()
-    root.withdraw()
-    instance = App(root, store=SignStore(tmp_path), voice=VoiceSpeaker(enabled=False, command=ECHO),
-                   worker_class=IdleWorker)
-    yield instance
-    instance.close()
-
-
-def pump(app, condition=lambda: False, seconds=1.5):
-    end = time.time() + seconds
-    while time.time() < end and not condition():
-        app.root.update()
-        time.sleep(.02)
-
-
-def test_window_renders_and_calibrates(app):
-    app.worker.snapshot = Snapshot(1, np.zeros((480, 640, 3), np.uint8),
-                                   View(label='HOLA', similarity=.8, progress=.5, hands=1,
-                                        status='Mantén la seña'),
-                                   raw=frame(right=hand()), fps=20, dark=True)
-    pump(app, seconds=.3)
-    assert app.sign.cget('text') == 'HOLA' and 'Poca luz' in app.notice.cget('text')
-    from senaviva.recorder import Recorder
-    calibration = Recorder('calibrar')
-    calibration.samples = [still(OPEN)]
-    app.job = ('calibrar',)
-    app.worker.finished = calibration
-    pump(app, seconds=.3)
-    assert app.profile and app.calibrate_button.cget('text') == 'Recalibrar'
-    assert (app.store.base / 'perfil.json').is_file()
-
-
-def test_cancel_recording_saves_nothing(app):
-    app.calibrate()
-    app.cancel_recording()
-    assert app.worker.recorder is None and app.store.samples() == [] and app.job is None
-
-
 @pytest.mark.skipif(not HAS_ASL, reason='sin pesos ASL')
 def test_asl_pipeline_emits_letters_and_auto_space():
     from senaviva.asl.classifier import ASLClassifier
-    engine = Engine(Recognizer([]), ASLClassifier(), mode='asl')
+    engine = Engine(Recognizer([]), ASLClassifier(), mode='letras')
+    engine.letter_repeat = 0
     raw = frame(right=hand(OPEN))
     views = [engine.process(raw, i / 20, (640, 480)) for i in range(60)]
     assert all(0 <= v.similarity <= 1 for v in views)

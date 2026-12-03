@@ -59,7 +59,11 @@ def distance_hint(raw: np.ndarray, profile: HandProfile | None) -> str:
     if not len(sizes):
         return ''
     now = float(sizes.max())
-    reference = profile.palm_scale if profile else None
+    fingers = raw[..., 1:, 1]
+    if np.nanmin(fingers) < -.01 or np.nanmax(raw[..., 1]) > 1.04:
+        return 'Aléjate un poco: tu mano se sale de la imagen'
+    # una calibración hecha muy cerca no debe dar por buena esa distancia
+    reference = min(profile.palm_scale, .25) if profile else None
     if now < (reference * .55 if reference else .06):
         return 'Acércate un poco a la cámara'
     if now > (reference * 1.8 if reference else .40):

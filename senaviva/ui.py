@@ -1,27 +1,30 @@
-"""Ventana principal: cámara y mensaje compartidos, y cinco secciones (Tkinter)."""
-import threading
+"""Ventana principal (Tkinter): a la izquierda cámara y mensaje; a la derecha la guía."""
+import os
+from pathlib import Path
+import time
 import tkinter as tk
-from tkinter import messagebox
+from tkinter import filedialog, messagebox
 
-from .asl.classifier import ASLClassifier
+from .alphabet import load_optional as load_alphabet
 from .audio import VoiceSpeaker
-from .calibration import distance_hint, estimate_profile, load_profile, save_profile
+from .calibration import distance_hint, load_profile
 from .camera import CameraWorker
-from .config import MIN_SAMPLES, SAMPLES_PER_SIGN
-from .engine import MODEL_FLOOR, VOICE_MODES, Engine
-from .gestures import Recognizer, self_test
-from .learning import check_sample, conflicts, independent_test, outliers
+from .config import MIN_SAMPLES
+from .engine import MODEL_FLOOR, VOICE_MODES, Engine, isotropic
+from .gestures import Recognizer
 from .lsp_model import load_optional
-from .recorder import Recorder
-from .sections import Sections
-from .spelling import suggest
-from .storage import SignStore, clean_label, read_json, write_json
-from .widgets import (ACCENT, BG, BLUE, CARD, FG, FONT, GREEN, MUTED, OK, PANEL, RED, WARN, Bar, button,
-                      label, photo)
+from .practice import SPACE, Guide, read_reference, speed_for_hold, times_for_speed
+from .sections import STRICT, STRICT_FLOOR, Sections
+from .spelling import LETTERS, suggest
+from .storage import SignStore, read_json, write_json
+from .widgets import (ACCENT, BG, BLUE, CARD, FG, FONT, GREEN, MUTED, OK, PANEL, RED, WARN, HandView, Ring,
+                      button, label, listbox, photo, scale)
 
-STRICT = 1.2
-STRICT_FLOOR = .75          # modelo del corpus en modo exigente
-TEST_TRIES = 3
+GAP = '␣'                   # marca visible del espacio en el mensaje
+CHOICES = 7
+HINT = 'Escribe o pega aquí un texto para practicarlo, o abre un archivo.'
+IMAGES = {'.png', '.jpg', '.jpeg', '.bmp', '.webp'}
+LIMITS = {'hold': (.4, 2.), 'letter_hold': (.2, 1.5), 'letter_repeat': (0., 3.), 'word_pause': (.8, 4.)}
 
 
 class App(Sections):
@@ -34,34 +37,40 @@ class App(Sections):
         self.profile = load_profile(self.profile_path)
         self.voice = voice or VoiceSpeaker()
         self.voice.enabled = self.voice.enabled and bool(self.settings.get('sonido', True))
-        try:
-            self.asl = ASLClassifier()
-        except Exception:
-            self.asl = None
         self.lsp, lsp_error = (lsp, '') if lsp else load_optional()
         self.strictness = STRICT if self.settings.get('exigente') else 1.
+        self.photos = {}                     # fotos de referencia (solo alfabeto ASL)
         words, letters = self._recognizers()
-        self.engine = Engine(words, self.asl, lsp=self.lsp, letters=letters)
+        self.engine = Engine(words, lsp=self.lsp, letters=letters, mode='letras')
+        self.alphabet_name = ''
+        error = self._load_alphabet(self.settings.get('abecedario', 'peruano'))
         mode = self.settings.get('voz')
         self.engine.voice_mode = mode if mode in VOICE_MODES else 'palabra'
+        for name, (low, high) in LIMITS.items():
+            value = self.settings.get(name)
+            if isinstance(value, (int, float)):
+                setattr(self.engine, name, float(min(max(value, low), high)))
         self.engine.confirm_always = bool(self.settings.get('confirmar_siempre'))
-        self.engine.use_model = bool(self.lsp) and bool(self.settings.get('modelo', False))
+        self.engine.use_model = bool(self.lsp) and bool(self.settings.get('modelo_corpus', False))
         self.engine.model_floor = STRICT_FLOOR if self.strictness > 1 else MODEL_FLOOR
         self._apply_profile()
         self.worker = worker_class(self.engine, self.voice, camera, eco or bool(self.settings.get('eco')))
-        self.job = None            # tarea de la grabación en curso
-        self.section = 'comunicar'
-        self.message = lsp_error   # resultado de tareas, visible en la franja de avisos
-        self._seen = -1
-        self._shown = -1           # versión del mensaje mostrada en el editor
-        self._current = None       # palabra deletreada para la que hay sugerencias
-        self.suggestions = []
-        self._image = None
-        self._flash = None
+        self.job = None                      # grabación en curso
+        self.section = 'inicio'
+        self.agreed = False                  # consentimiento para guardar letras en esta sesión
+        self.presenting = False
+        self._note = ('', 0.)
+        self._seen = self._shown = -1
+        self._choices = None
+        self._letter = None                  # última letra mostrada en la guía
+        self._image = self._flash = self._canvas_image = None
         self._closing = False
         self._build()
-        self.show('deletreo' if self.asl else 'comunicar')
-        self._refresh_vocabulary()
+        self.set_mode('letras')
+        self.refresh()
+        if error or lsp_error:
+            self.notify(error or lsp_error)
+        self.show('inicio' if self.settings.get('ritmo') else 'asistente')
         self.worker.start()
         self.root.after(30, self._poll)
 
@@ -69,96 +78,188 @@ class App(Sections):
         return (Recognizer(self.store.samples('palabra'), MIN_SAMPLES, self.strictness),
                 Recognizer(self.store.samples('letra'), MIN_SAMPLES, self.strictness))
 
+    def _load_alphabet(self, name):
+        """'peruano' (incluido), 'asl' (estadounidense) o 'mias' (solo letras enseñadas)."""
+        alphabet, error = None, ''
+        if name == 'asl':
+            try:
+                from .asl.classifier import ASLClassifier, reference_letters
+                alphabet, self.photos = ASLClassifier(), reference_letters()
+            except Exception as exc:
+                error, name = f'Alfabeto ASL no disponible: {exc}', 'peruano'
+        if name not in ('asl', 'mias'):
+            name = 'peruano'
+            alphabet, problem = load_alphabet()
+            error = error or problem
+        self.alphabet_name, self.engine.alphabet = name, alphabet
+        return error
+
     # ---------- construcción ----------
     def _build(self):
         r = self.root
-        r.title('SeñaViva AI 1.0')
+        r.title('SeñaViva AI')
         r.configure(bg=BG)
-        scale = r.winfo_fpixels('1i') / 96
-        width = min(int(1220 * scale), r.winfo_screenwidth() - 30)
-        height = min(int(760 * scale), r.winfo_screenheight() - 80)
+        k = self.scale = r.winfo_fpixels('1i') / 96
+        width = min(int(1240 * k), r.winfo_screenwidth() - 30)
+        height = min(int(780 * k), r.winfo_screenheight() - 90)
         r.geometry(f'{width}x{height}+8+8')
-        r.minsize(min(width, int(900 * scale)), min(height, int(620 * scale)))
+        r.minsize(min(width, int(940 * k)), min(height, int(640 * k)))
         r.protocol('WM_DELETE_WINDOW', self.close)
 
-        head = tk.Frame(r, bg=BG)
-        head.pack(fill='x', padx=14, pady=(6, 4))
-        tk.Label(head, text='SeñaViva AI', font=(FONT, 17, 'bold'), bg=BG, fg=FG).pack(side='left')
-        tk.Label(head, text='  señas → texto y voz · funciona sin Internet', font=(FONT, 10), bg=BG,
-                 fg=MUTED).pack(side='left', pady=(6, 0))
-        button(head, 'Salir', self.close, RED).pack(side='right')
-        self.voice_button = button(head, '', self.toggle_voice)
+        head = self.head = tk.Frame(r, bg=BG)
+        head.pack(fill='x', padx=14, pady=(8, 6))
+        tk.Label(head, text='SeñaViva AI', font=(FONT, 17, 'bold'), bg=BG, fg=FG).pack(side='left', padx=(0, 18))
+        self.mode_buttons = {}
+        for mode, text in (('letras', 'Letras'), ('senas', 'Señas')):
+            b = button(head, text, lambda m=mode: self.change_mode(m), size=13, padx=22)
+            b.pack(side='left', padx=2)
+            self.mode_buttons[mode] = b
+        button(head, '☰ Menú', lambda: self.show('menu'), size=12).pack(side='right')
+        self.voice_button = button(head, '', self.toggle_voice, size=12)
         self.voice_button.pack(side='right', padx=6)
+        button(head, '⛶ Presentar', self.toggle_present, size=12).pack(side='right')
 
         body = tk.Frame(r, bg=BG)
-        body.pack(fill='both', expand=True, padx=14, pady=(0, 8))
-        side = tk.Frame(body, bg=PANEL, width=int(400 * scale))
-        side.pack(side='right', fill='y', padx=(10, 0))
+        body.pack(fill='both', expand=True, padx=14, pady=(0, 10))
+        side = self.side = tk.Frame(body, bg=PANEL, width=int(410 * k))
+        side.pack(side='right', fill='y', padx=(12, 0))
         side.pack_propagate(False)
-        left = tk.Frame(body, bg=BG)
+        left = self.left = tk.Frame(body, bg=BG)
         left.pack(side='left', fill='both', expand=True)
 
-        # mensaje y lectura: se colocan desde abajo para que nunca queden ocultos
+        # se coloca desde abajo para que el mensaje y sus botones nunca queden ocultos
         actions = tk.Frame(left, bg=BG)
-        actions.pack(side='bottom', fill='x', pady=(4, 0))
-        for i, (text, command, color) in enumerate((
-                ('▶ Hablar', self.speak, BLUE), ('Terminar frase', self.finish_phrase, CARD),
-                ('Espacio', self.space, CARD), ('Borrar letra', self.undo, CARD),
-                ('Borrar palabra', self.undo_word, CARD), ('Limpiar', self.clear, CARD))):
-            button(actions, text, command, color, padx=3).grid(row=0, column=i, sticky='ew', padx=2)
-        actions.columnconfigure(tuple(range(6)), weight=1)
-        self.text = tk.Text(left, height=2, bg=PANEL, fg=FG, insertbackground=FG, font=(FONT, 15),
-                            wrap='word', relief='flat', padx=8, pady=5, undo=True)
+        actions.pack(side='bottom', fill='x', pady=(6, 0))
+        for i, (text, command, color, weight) in enumerate((
+                ('▶ Hablar', self.speak, GREEN, 3), (f'{GAP} Espacio', self.space, BLUE, 3),
+                ('⌫ Borrar', self.undo, CARD, 2), ('Limpiar', self.clear, CARD, 2), ('Copiar', self.copy, CARD, 2))):
+            button(actions, text, command, color, 12, padx=3).grid(row=0, column=i, sticky='ew', padx=2)
+            actions.columnconfigure(i, weight=weight)
+        self.text = tk.Text(left, height=2, bg='black', fg='#ffe94a', insertbackground=FG,
+                            font=(FONT, 24, 'bold'), wrap='word', relief='flat', padx=10, pady=4, undo=True)
         self.text.pack(side='bottom', fill='x')
+        self.text.tag_configure('gap', foreground='#6b7fa3')
         self.text.bind('<KeyRelease>', lambda e: self.edit_message())
+        self.text.bind('<FocusIn>', lambda e: self._sync_message(True))
+        self.text.bind('<FocusOut>', lambda e: self._sync_message(True))
         self.text.bind('<Return>', lambda e: (self.enter(), 'break')[1])
-        label(left, 'Mensaje (puedes corregirlo escribiendo)', 9, bg=BG, wrap=False
-              ).pack(side='bottom', fill='x', pady=(3, 1))
+        # una sola franja cambia según el momento: confirmar, corregir la letra o completar la palabra
+        strip = self.strip = tk.Frame(left, bg=BG, height=int(36 * k))
+        strip.pack(side='bottom', fill='x', pady=4)
+        strip.pack_propagate(False)
+        self.strip_label = tk.Label(strip, bg=BG, fg=MUTED, font=(FONT, 11), anchor='w')
+        self.strip_label.pack(side='left', padx=(4, 6))
+        self.choice_buttons = [button(strip, '', lambda i=i: self.choose(i), size=12, padx=12, pady=2)
+                               for i in range(CHOICES)]
+        self.status = tk.Label(left, text='', bg=CARD, fg=ACCENT, font=(FONT, 13, 'bold'), anchor='w', padx=10,
+                               pady=4, width=1)
+        self.status.pack(side='bottom', fill='x', pady=(6, 0))
 
-        reading = tk.Frame(left, bg=CARD)
-        reading.pack(side='bottom', fill='x', pady=(4, 0))
-        top = tk.Frame(reading, bg=CARD)
-        top.pack(fill='x', padx=8, pady=(3, 0))
-        self.sign = tk.Label(top, text='—', bg=CARD, fg=FG, font=(FONT, 19, 'bold'), anchor='w')
-        self.sign.pack(side='left')
-        self.discard_button = button(top, '✖ Descartar', self.discard, RED, state='disabled')
-        self.discard_button.pack(side='right', padx=(6, 0))
-        self.accept_button = button(top, '✔ Confirmar', self.accept, GREEN, state='disabled')
-        self.accept_button.pack(side='right')
-        self.status = label(reading, '', 10, ACCENT, bg=CARD, wrap=False)
-        self.status.pack(fill='x', padx=8)
-        bars = tk.Frame(reading, bg=CARD)
-        bars.pack(fill='x', padx=8, pady=(0, 5))
-        self.similarity_text = tk.Label(bars, text='Coincidencia', bg=CARD, fg=MUTED, font=(FONT, 8),
-                                        width=22, anchor='w')
-        self.similarity_text.grid(row=0, column=0, sticky='w')
-        self.similarity = Bar(bars, ACCENT)
-        self.similarity.configure(bg=BG)
-        self.similarity.grid(row=0, column=1, sticky='ew')
-        tk.Label(bars, text='Mantener la seña', bg=CARD, fg=MUTED, font=(FONT, 8), anchor='w'
-                 ).grid(row=1, column=0, sticky='w')
-        self.progress = Bar(bars, OK)
-        self.progress.configure(bg=BG)
-        self.progress.grid(row=1, column=1, sticky='ew')
-        bars.columnconfigure(1, weight=1)
-
-        self.metrics = tk.Label(left, text='', font=(FONT, 9), bg=BG, fg=MUTED, anchor='w', width=1)
-        self.metrics.pack(side='bottom', fill='x')
-        self.notice = tk.Label(left, text='', font=(FONT, 10, 'bold'), bg=BG, fg=WARN, anchor='w',
-                               justify='left', height=2, width=1)
-        self.notice.pack(side='bottom', fill='x')
         self.stage = tk.Frame(left, bg='black')
         self.stage.pack(fill='both', expand=True)
         self.video = tk.Label(self.stage, bg='black', fg=FG, font=(FONT, 13), text='Iniciando cámara…')
         self.video.place(relx=.5, rely=.5, anchor='center')
-        self.overlay = tk.Label(self.stage, bg=CARD, fg=FG, font=(FONT, 14, 'bold'), padx=14, pady=8)
+        self.video.bind('<Button-1>', lambda e: r.focus_set())
+        self.overlay = tk.Label(self.stage, bg=CARD, fg=FG, font=(FONT, 15, 'bold'), padx=14, pady=8)
+        self.notice = tk.Label(self.stage, bg=BG, fg=WARN, font=(FONT, 11, 'bold'), padx=10, pady=4, justify='left')
+        self.ring = Ring(self.stage, int(130 * k))
+        self.ring.place(relx=1., x=-8, y=8, anchor='ne')
+        self.big_ring = Ring(self.stage, int(220 * k))
+        self.exit_hint = tk.Label(self.stage, text='Esc: salir', bg='black', fg=MUTED, font=(FONT, 11))
 
         self._build_sections(side)
         r.bind('<Return>', lambda e: self._key(e, self.enter))
         r.bind('<space>', lambda e: self._key(e, self.space))
         r.bind('<BackSpace>', lambda e: self._key(e, self.undo))
         r.bind('<Escape>', lambda e: self.escape())
-        self._labels()
+        r.bind('<F11>', lambda e: self.toggle_present())
+        self._voice_label()
+
+    def _section_inicio(self, f):
+        """Guía al lado de la cámara, texto para practicar y velocidad."""
+        speed = tk.Frame(f, bg=PANEL)
+        speed.pack(side='bottom', fill='x', padx=12, pady=(4, 10))
+        self._speed_bar(speed)
+        button(speed, 'Medir mi ritmo', lambda: self.show('asistente'), BLUE, 10, pady=3).pack(fill='x')
+
+        row = tk.Frame(f, bg=PANEL)
+        row.pack(fill='x', padx=12, pady=(10, 6))
+        self.hand = HandView(row, int(168 * self.scale))
+        self.hand.pack(side='left')
+        info = tk.Frame(row, bg=PANEL)
+        info.pack(side='left', fill='both', expand=True, padx=(10, 0))
+        self.guide_title = label(info, '', 30, FG, True, wrap=False)
+        self.guide_title.pack(fill='x')
+        self.guide_text = label(info, '', 11, ACCENT)
+        self.guide_text.pack(fill='x')
+        self.train_button = button(info, 'Enseñarle mi forma', lambda: self.train_letter(self.engine.target),
+                                   GREEN, 10, pady=3)
+
+        self.switch = tk.Frame(f, bg=PANEL)
+        self.switch.pack(fill='x', padx=12)
+        self.letters_box = tk.Frame(self.switch, bg=PANEL)
+        self.letter_buttons = {}
+        for i, letter in enumerate(LETTERS):
+            b = button(self.letters_box, letter, lambda x=letter: self.pick_letter(x), size=11, padx=0, pady=2)
+            b.grid(row=i // 9, column=i % 9, sticky='ew', padx=1, pady=1)
+            self.letter_buttons[letter] = b
+        self.letters_box.columnconfigure(tuple(range(9)), weight=1, uniform='k')
+        self.signs_box = tk.Frame(self.switch, bg=PANEL)
+        self.active_list = listbox(self.signs_box, 4)
+        self.active_list.configure(font=(FONT, 12))
+        self.active_list.pack(fill='x')
+        self.active_list.bind('<<ListboxSelect>>', lambda e: self.preview_active())
+        button(self.signs_box, '＋ Enseñar una seña', self.new_sign, GREEN, 11).pack(fill='x', pady=(4, 0))
+
+        row = tk.Frame(f, bg=PANEL)
+        row.pack(fill='x', padx=12, pady=(10, 3))
+        label(row, 'Mi texto o discurso', 10, ACCENT, True, wrap=False).pack(side='left')
+        self.practice_button = button(row, '', self.toggle_practice, GREEN, 10, pady=2)
+        self.practice_button.pack(side='right')
+        button(row, 'Abrir…', self.open_reference, BLUE, 10, pady=2).pack(side='right', padx=4)
+        self.canvas = tk.Text(f, height=2, width=10, bg=BG, fg=FG, insertbackground=FG, font=(FONT, 14),
+                              wrap='word', relief='flat', padx=8, pady=6)
+        self.canvas.pack(fill='both', expand=True, padx=12)
+        self.canvas.tag_configure('hint', foreground=MUTED, font=(FONT, 11))
+        self.canvas.tag_configure('done', foreground=OK)
+        self.canvas.tag_configure('now', foreground=BG, background='#ffe94a')
+        self.canvas.bind('<FocusIn>', lambda e: self._hint(False))
+        self.canvas.bind('<FocusOut>', lambda e: self._hint(True))
+        self._hint(True)
+
+    def _speed_bar(self, parent):
+        if not hasattr(self, 'speed'):
+            self.speed = tk.IntVar(value=speed_for_hold(self.engine.letter_hold))
+            self.speed_text = tk.StringVar()
+            self._speed_label()
+        row = tk.Frame(parent, bg=PANEL)
+        row.pack(fill='x')
+        tk.Label(row, text='Mi velocidad', bg=PANEL, fg=ACCENT, font=(FONT, 10, 'bold')).pack(side='left')
+        tk.Label(row, textvariable=self.speed_text, bg=PANEL, fg=FG, font=(FONT, 10)).pack(side='right')
+        row = tk.Frame(parent, bg=PANEL)
+        row.pack(fill='x', pady=(0, 4))
+        tk.Label(row, text='Lento', bg=PANEL, fg=MUTED, font=(FONT, 10)).pack(side='left')
+        tk.Label(row, text='Rápido', bg=PANEL, fg=MUTED, font=(FONT, 10)).pack(side='right')
+        scale(row, self.speed, 1, 9, 1, self.apply_speed).pack(fill='x', expand=True, padx=6)
+
+    def _speed_label(self):
+        self.speed_text.set(f'espera {self.engine.letter_hold:.1f} s por letra'.replace('.', ','))
+
+    def apply_speed(self):
+        """Una sola barra ajusta todas las esperas."""
+        hold, repeat, pause = times_for_speed(self.speed.get())
+        if speed_for_hold(self.engine.letter_hold) == self.speed.get():
+            return
+        self.set_times(hold, repeat if self.engine.letter_repeat else 0., pause)
+
+    def set_times(self, hold, repeat, pause):
+        with self.worker.lock:
+            self.engine.letter_hold, self.engine.letter_repeat, self.engine.word_pause = hold, repeat, pause
+            self.engine.hold = min(max(round(1.8 * hold, 1), .4), 2.)
+        self.speed.set(speed_for_hold(hold))
+        self._speed_label()
+        self._time_variables()
+        self._save_settings()
 
     def _key(self, event, action):
         """Los atajos no actúan mientras se escribe."""
@@ -168,71 +269,233 @@ class App(Sections):
     def _apply_profile(self):
         self.engine.left_handed = bool(self.profile and self.profile.dominant == 'izquierda')
 
-    # ---------- secciones ----------
+    def notify(self, text):
+        self._note = (text, time.monotonic() + 4 + len(text) / 18)
+
+    # ---------- secciones y modos ----------
     def show(self, key):
         self.cancel_recording()
+        self.stop_practice()
         self.section = key
         for name, frame in self.frames.items():
-            frame.pack_forget()
-            self.nav[name].configure(bg=BLUE if name == key else CARD)
+            if name != key:
+                frame.pack_forget()
         self.frames[key].pack(fill='both', expand=True)
-        if key != 'biblioteca':
-            self.animation.stop()
+        self.preview.stop()
         with self.worker.lock:
-            self.engine.paused = key not in ('comunicar', 'deletreo')
-            self.engine.set_mode(self.alphabet.get() if key == 'deletreo' else 'comunicar')
-        self._current = None
+            self.engine.pace = self.engine.target = None
+            self.engine.paused = key != 'inicio'
+            self.engine.reset()
+        self._letter = None
         if key == 'biblioteca':
             self.refresh_library()
-        elif key == 'deletreo':
-            self._refresh_vocabulary()
+        elif key == 'asistente':
+            self.assistant_step(0)
+        self.root.focus_set()
 
-    def change_alphabet(self):
-        with self.worker.lock:
-            self.engine.set_mode(self.alphabet.get())
-        self._refresh_vocabulary()
-        self._save_settings()
+    def change_mode(self, mode):
+        self.set_mode(mode)
+        self.show('inicio')
 
-    def apply_settings(self):
-        self.strictness = STRICT if self.strict.get() else 1.
+    def set_mode(self, mode):
+        self.stop_practice()
         with self.worker.lock:
-            self.engine.voice_mode = self.voice_mode.get()
-            self.engine.confirm_always = self.confirm_always.get()
-            self.engine.use_model = bool(self.lsp) and self.use_model.get()
-            self.engine.recognizer.strictness = self.engine.letters.strictness = self.strictness
-            self.engine.model_floor = STRICT_FLOOR if self.strictness > 1 else MODEL_FLOOR
-            self.engine.pending = None
-        self.worker.eco = self.eco.get()
-        self._save_settings()
-        self._refresh_vocabulary()
+            self.engine.target = None
+            self.engine.set_mode(mode)
+        for name, b in self.mode_buttons.items():
+            b.configure(bg=ACCENT if name == mode else CARD, fg=BG if name == mode else FG)
+        self.letters_box.pack_forget()
+        self.signs_box.pack_forget()
+        (self.letters_box if mode == 'letras' else self.signs_box).pack(fill='x')
+        self.hand.stop()
+        self._letter = self._shown = None
+        self._practice_button()
 
     def _save_settings(self):
+        e = self.engine
+        self.settings.update({
+            'voz': e.voice_mode, 'confirmar_siempre': e.confirm_always, 'modelo_corpus': e.use_model,
+            'exigente': self.strictness > 1, 'eco': self.worker.eco, 'abecedario': self.alphabet_name,
+            'sonido': self.voice.enabled, **{name: getattr(e, name) for name in LIMITS}})
         try:
-            write_json(self.store.base / 'config.json', {
-                'voz': self.engine.voice_mode, 'confirmar_siempre': self.engine.confirm_always,
-                'modelo': self.use_model.get(), 'exigente': self.strict.get(), 'eco': self.eco.get(),
-                'alfabeto': self.alphabet.get(), 'sonido': self.voice.enabled})
+            write_json(self.store.base / 'config.json', self.settings)
         except OSError as exc:
-            self.message = f'No se pudo guardar la configuración: {exc}'
+            self.notify(f'No se pudo guardar la configuración: {exc}')
 
-    def _refresh_vocabulary(self):
-        words = self.engine.recognizer.labels
-        text = (', '.join(w.replace('_', ' ') for w in words)
-                if words else 'Todavía ninguna: enseña una o importa un paquete.')
-        if len(text) > 150:
-            text = text[:147] + '…'
-        if self.lsp and self.engine.use_model:
-            text += (f'\nSugerencias experimentales: {", ".join(self.lsp.vocabulary)}. Acierta '
-                     f'{self.lsp.accuracy:.0%} entre esas señas, pero confunde otros movimientos.')
-        self.vocabulary.configure(text=text)
-        if self.engine.mode == 'asl':
-            info = ('Listo para usar: A–Z del alfabeto estadounidense (no peruano). J y Z '
-                    'experimentales.')
+    def refresh(self):
+        """Letras disponibles y señas que se reconocen ahora."""
+        own = self.engine.letters.labels
+        known = set(self.engine.alphabet.letters if self.engine.alphabet else ()) | set(own)
+        for letter, b in self.letter_buttons.items():
+            b.configure(fg=OK if letter in own else FG if letter in known else '#5d7396')
+        self.active_list.delete(0, 'end')
+        for word in self.engine.recognizer.labels:
+            self.active_list.insert('end', '  ' + word.replace('_', ' '))
+
+    # ---------- guía ----------
+    def pick_letter(self, letter):
+        """Elegir una letra muestra cómo se hace; otra vez, la suelta."""
+        guide = self.engine.guide
+        if guide:
+            if letter == guide.expected:
+                self.skip_letter()
+            return
+        with self.worker.lock:
+            self.engine.target = None if self.engine.target == letter else letter
+        self._letter = None
+
+    def preview_active(self):
+        chosen = self.active_list.curselection()
+        if chosen:
+            name = self.engine.recognizer.labels[chosen[0]]
+            sample = next((s for s in self.store.samples() if s.label == name), None)
+            if sample:
+                self.hand.play(sample.frames)
+                self._sign_title(name.replace('_', ' '), 'Así la enseñaste. Imítala.')
+
+    def _sign_title(self, title, text):
+        size = 30 if len(title) < 3 else 20 if len(title) < 9 else 14
+        self.guide_title.configure(text=title, font=(FONT, size, 'bold'))
+        self.guide_text.configure(text=text)
+
+    def _render_guide(self, view):
+        if self.engine.mode == 'senas':
+            if not self.active_list.curselection():
+                self._sign_title('Señas', 'Elige una para verla, o enseña la tuya.')
+            self.train_button.pack_forget()
+            return
+        wanted = self.engine.wanted
+        letter = wanted or (view.label if view.label and len(view.label) == 1 else self._letter) or None
+        if bool(self.engine.target) != self.train_button.winfo_ismapped():
+            self.train_button.pack(anchor='w', pady=(6, 0)) if self.engine.target else self.train_button.pack_forget()
+        for name, b in self.letter_buttons.items():
+            color = BLUE if name == wanted else CARD
+            if b.cget('bg') != color:
+                b.configure(bg=color)
+        if letter is None:
+            self.hand.stop()
+            self._sign_title('', 'Muestra una letra y aquí verás cuál leo.\n\nO pulsa una para aprenderla.')
+            return
+        model = getattr(self.engine.alphabet, 'guides', {}).get(letter)
+        if model is not None:
+            self.hand.letter(model, letter, self.engine.left_handed, view.marks if wanted else None)
+        elif letter != self._letter:
+            own = next((s for s in self.store.samples('letra') if s.label == letter), None)
+            if letter in self.photos and self.alphabet_name == 'asl':
+                self.hand.picture(self.photos[letter])
+            elif own:
+                self.hand.play(own.frames)
+            else:
+                self.hand.stop()
+        self._letter = letter
+        self._sign_title(letter, (view.advice or 'Imita el dibujo con tu mano') if wanted else
+                         'Esta es la letra que leo' if view.label == letter else 'Última letra leída')
+
+    # ---------- texto para practicar ----------
+    def _hint(self, on):
+        """Texto de ayuda del lienzo; nunca cuenta como contenido."""
+        shown = bool(self.canvas.tag_ranges('hint'))
+        if on and not shown and self._canvas_image is None and not self.canvas.get('1.0', 'end').strip():
+            self.canvas.insert('1.0', HINT, 'hint')
+        elif not on and shown:
+            self.canvas.delete('1.0', 'end')
+
+    def canvas_text(self):
+        return '' if self.canvas.tag_ranges('hint') else ' '.join(self.canvas.get('1.0', 'end').split())
+
+    def set_canvas(self, text='', image=None):
+        self.canvas.configure(state='normal')
+        self.canvas.delete('1.0', 'end')
+        self._canvas_image = image
+        if image:
+            self.canvas.image_create('1.0', image=image)
         else:
-            letters = self.engine.letters.labels
-            info = (f'Letras aprendidas: {" ".join(letters)}' if letters else
-                    'Aún no has enseñado letras propias (por ejemplo, la Ñ).')
-        self.letters_info.configure(text=info)
+            self.canvas.insert('1.0', text)
+            self._hint(True)
+
+    def open_reference(self, path=None):
+        path = path or filedialog.askopenfilename(
+            parent=self.root, title='Texto, discurso o imagen de guía',
+            filetypes=[('Texto, Word, PDF o imagen', '*.txt *.docx *.pdf *.png *.jpg *.jpeg *.bmp *.webp')])
+        if not path:
+            return
+        self.stop_practice()
+        path = Path(path)
+        try:
+            if path.suffix.lower() == '.pdf':
+                os.startfile(path)
+                self.notify('El PDF se abrió en tu visor. Copia el texto y pégalo aquí para practicarlo.')
+            elif path.suffix.lower() in IMAGES:
+                import cv2
+                import numpy as np
+                image = cv2.imdecode(np.fromfile(path, np.uint8), cv2.IMREAD_COLOR)
+                if image is None:
+                    raise ValueError('No se pudo leer la imagen.')
+                self.root.update_idletasks()
+                self.set_canvas(image=photo(image, max(self.canvas.winfo_width() - 20, 120),
+                                            max(self.canvas.winfo_height() - 16, 100)))
+            elif path.suffix.lower() in ('.txt', '.docx'):
+                self.set_canvas(read_reference(path))
+            else:
+                raise ValueError('Usa un archivo de texto, Word, PDF o imagen.')
+        except (OSError, ValueError) as exc:
+            self.notify(str(exc))
+
+    def toggle_practice(self):
+        if self.engine.guide:
+            self.stop_practice()
+            return
+        known = (self.engine.alphabet.letters if self.engine.alphabet else []) + self.engine.letters.labels
+        guide = Guide(self.canvas_text(), known)
+        if not guide.letters:
+            self.notify('Primero escribe en el cuadro el texto que quieres practicar.')
+            self.canvas.focus_set()
+            return
+        self.set_canvas(guide.text)
+        self.canvas.configure(state='disabled')
+        with self.worker.lock:
+            self.engine.message.space()             # lo practicado no se pega a una palabra a medias
+            self.engine.target, self.engine.guide = None, guide
+            self.engine.reset()
+        self.root.focus_set()
+        self._practice_button()
+
+    def stop_practice(self):
+        if self.engine.guide:
+            with self.worker.lock:
+                self.engine.guide = None
+                self.engine.reset()
+            self.canvas.configure(state='normal')
+            for tag in ('done', 'now'):
+                self.canvas.tag_remove(tag, '1.0', 'end')
+            self._practice_button()
+
+    def _practice_button(self):
+        if self.engine.mode == 'senas':
+            self.practice_button.pack_forget()
+        else:
+            self.practice_button.pack(side='right')
+            on = bool(self.engine.guide)
+            self.practice_button.configure(text='■ Terminar' if on else '▶ Practicar', bg=RED if on else GREEN)
+        self._position = None
+
+    def skip_letter(self):
+        """Durante la práctica: escribe la letra que toca sin hacerla con la mano."""
+        self._say(self._locked(self.engine.skip_guided))
+
+    def _render_practice(self):
+        guide = self.engine.guide
+        if not guide or guide.position == self._position:
+            return
+        self._position = at = guide.position
+        if guide.expected is None:
+            self.stop_practice()
+            self.notify('¡Texto completado! Muy bien.')
+            return
+        self.canvas.tag_remove('now', '1.0', 'end')
+        self.canvas.tag_add('done', '1.0', f'1.{at}')
+        self.canvas.tag_add('now', f'1.{at}', f'1.{at + 1}')
+        self.canvas.see(f'1.{at}')
 
     # ---------- actualización ----------
     def _poll(self):
@@ -245,132 +508,136 @@ class App(Sections):
         if self.worker.finished is not None:
             recorder, self.worker.finished = self.worker.finished, None
             self._recording_done(recorder)
+        if self.section == 'inicio':
+            self._render_practice()
+        elif self.section == 'asistente':
+            self._render_pace()
+        self._render_strip()
         self._sync_message()
         self.root.after(30, self._poll)
 
     def _render(self, snap):
+        view = snap.view
         if snap.frame is not None:
             self._image = photo(snap.frame, self.stage.winfo_width(), self.stage.winfo_height())
             self.video.configure(image=self._image, text='')
         elif snap.error:
             self._image = None
             self.video.configure(image='', text=snap.error, wraplength=480)
-        view = snap.view
         if snap.recording:
             self.overlay.configure(text=snap.recording + '\n(Esc cancela)')
             self.overlay.place(relx=.5, y=8, anchor='n')
-            self.overlay.lift()
         else:
             self.overlay.place_forget()
+        now = time.monotonic()
         if view.emitted:
-            self._flash = [view.emitted, 25]
+            self._flash = (GAP if view.emitted == SPACE else view.emitted, now + .6)
+            if view.emitted == self.engine.target:
+                self.notify(f'¡Muy bien! Hiciste la {view.emitted}.')
+        ring = self.big_ring if self.presenting else self.ring
+        shown = GAP if view.label == SPACE else view.label or ''
         pending = self.engine.pending
-        state = 'normal' if pending else 'disabled'
-        self.accept_button.configure(state=state)
-        self.discard_button.configure(state=state)
         if pending:
-            source = 'modelo' if pending.source == 'modelo' else 'tu seña'
-            self.sign.configure(text=f'¿{pending.label.replace("_", " ")}?', fg=WARN)
-            self.status.configure(text=f'Sugerencia ({source}, {pending.similarity:.0%}). Enter confirma · '
-                                       'Esc descarta')
+            ring.show(f'¿{pending.label.replace("_", " ")}?', color=WARN)
+        elif self._flash and now < self._flash[1] and not view.repeat:
+            ring.show(self._flash[0], 1., 0, OK)
         else:
-            if self._flash and self._flash[1] > 0:
-                self.sign.configure(text='✔ ' + self._flash[0], fg=OK)
-                self._flash[1] -= 1
-            else:
-                self.sign.configure(text=view.label or '—', fg=FG)
-            self.status.configure(text=view.status)
-        level = ('' if not view.similarity else
-                 ' · alta' if view.similarity >= .75 else ' · media' if view.similarity >= .5 else ' · baja')
-        self.similarity_text.configure(text='Coincidencia' + level)
-        self.similarity.set(view.similarity)
-        self.progress.set(view.progress)
-        warnings = []
-        if snap.error:
-            warnings.append(snap.error)
-        if snap.dark:
-            warnings.append('Poca luz: ilumina tus manos.')
+            ring.show(shown, view.progress, view.repeat)
+        self.status.configure(text=view.status, fg=OK if view.emitted else ACCENT)
+        warnings = [self._note[0]] if now < self._note[1] else []
+        slow_camera = 0 < snap.fps < 13 and snap.milliseconds < 70       # con poca luz envía menos imágenes
+        if snap.dark or slow_camera:
+            warnings.append('Poca luz: enciende o acerca una luz para que sea más rápido.')
         if snap.raw is not None and snap.frame is not None:
-            iso = snap.raw.copy()
             h, w = snap.frame.shape[:2]
-            iso[..., 0] *= w / h
-            hint = distance_hint(iso, self.profile)
-            if hint:
-                warnings.append(hint)
+            warnings.append(distance_hint(isotropic(snap.raw, w / h), self.profile))
         if self.voice.error:
             warnings.append('Voz: ' + self.voice.error)
-        self.notice.configure(text='  '.join(warnings) or self.message, wraplength=self.stage.winfo_width())
-        quality = ('sin manos' if not view.hands else f'{view.hands} mano(s)')
-        self.metrics.configure(text=f'Detección: {quality} · {snap.fps:.0f} FPS · '
-                                    f'{snap.milliseconds:.0f} ms')
+        text = '\n'.join(filter(None, warnings))
+        if text:
+            self.notice.configure(text=text, wraplength=max(self.stage.winfo_width() - 40, 200))
+            self.notice.place(x=8, rely=1., y=-8, anchor='sw')
+        else:
+            self.notice.place_forget()
+        if self.section == 'inicio':
+            self._render_guide(view)
+        elif self.section == 'ajustes':
+            self.metrics.configure(text=f'Cámara: {snap.fps:.0f} imágenes por segundo · '
+                                        f'{snap.milliseconds:.0f} ms por lectura')
 
-    def _sync_message(self):
-        message = self.engine.message
-        if message.version != self._shown:
-            self._shown = message.version
-            if message.text != ' '.join(self.text.get('1.0', 'end').split()):
-                self.text.delete('1.0', 'end')
-                self.text.insert('end', message.text)
-                self.text.mark_set('insert', 'end')
-                self.text.see('end')
-        top = self.worker.snapshot.view.top if self.engine.mode == 'asl' else ()
-        if top:
-            self._show_candidates(top)
-        current = message.current if self.section == 'deletreo' else ''
-        if current != self._current:
-            self._current = current
-            extra = [w.lower() for w in self.engine.recognizer.labels]
-            self.suggestions = suggest(current, extra) if current else []
-            for i, b in enumerate(self.suggestion_buttons):
-                word = self.suggestions[i] if i < len(self.suggestions) else ''
-                b.configure(text=word.replace('_', ' '), state='normal' if word else 'disabled',
-                            bg=BLUE if word else CARD)
+    def _options(self):
+        """(texto, [(botón, acción, color)]) de la franja según lo que está pasando."""
+        e = self.engine
+        if e.pending:
+            return f'¿Dijiste «{e.pending.label.replace("_", " ")}»?', [('✔ Sí', self.accept, GREEN),
+                                                                       ('✖ No', self.discard, RED)]
+        if self.section != 'inicio':
+            return '', []
+        if e.guide:
+            return f'Práctica guiada: toca la {e.guide.expected}', [('Saltar letra', self.skip_letter, CARD)]
+        if e.mode == 'letras' and e.message.current:
+            words = suggest(e.message.current, [w.lower() for w in e.recognizer.labels], 3, e.message.options)
+            others = e.alternatives[:2]
+            return ('¿Era otra?' if others else 'Completar:' if words else '', [
+                *((x, lambda x=x: self._locked(e.replace_letter, x), CARD) for x in others),
+                *((w.replace('_', ' '), lambda w=w: self.use_suggestion(w), BLUE) for w in words)])
+        return ('Mano abierta = espacio  ·  deslizar la mano = letra doble' if e.mode == 'letras' else ''), []
 
-    def _labels(self):
-        self.voice_button.configure(text='🔊 Sonido: sí' if self.voice.enabled else '🔇 Sonido: no')
-        p = self.profile
-        self.calibration_label.configure(
-            text=(f'Calibrado ✔ · mano: {p.dominant} · palma {p.palm_scale:.3f} · '
-                  f'{p.valid_frames} cuadros buenos') if p else
-            'Sin calibrar (recomendado antes de grabar o probar señas)', fg=OK if p else MUTED)
-        self.calibrate_button.configure(text='Recalibrar' if p else 'Calibrar')
+    def _render_strip(self):
+        e = self.engine
+        guide = e.guide
+        key = (e.pending, self.section, e.mode, guide and guide.index, e.message.version, e.alternatives)
+        if key == self._choices:
+            return
+        self._choices = key
+        text, self.options = self._options()
+        self.strip_label.configure(text=text, fg=WARN if e.pending else MUTED)
+        for i, b in enumerate(self.choice_buttons):
+            b.pack_forget()
+            if i < len(self.options):
+                b.configure(text=self.options[i][0], bg=self.options[i][2])
+                b.pack(side='left', padx=2)
+
+    def choose(self, index):
+        if index < len(self.options):
+            self.options[index][1]()
 
     # ---------- mensaje y voz ----------
-    def _say(self, text):
-        if text and not self.voice.say(text):
-            self.message = 'El sonido está desactivado.'
+    def _sync_message(self, force=False):
+        message = self.engine.message
+        if message.version == self._shown and not force:
+            return
+        self._shown = message.version
+        editing = self.root.focus_get() is self.text
+        gap = message.words and not message.open and self.engine.mode == 'letras' and not editing
+        current = self.text.get('1.0', 'end-1c')
+        wanted = message.text + (' ' + GAP if gap else '')
+        if current != wanted and (not editing or ' '.join(current.split()) != message.text):
+            self.text.delete('1.0', 'end')
+            self.text.insert('end', message.text)
+            if gap:                                 # el espacio se ve: aquí empieza la palabra siguiente
+                self.text.insert('end', ' ' + GAP, 'gap')
+            self.text.mark_set('insert', 'end')
+            self.text.see('end')
+
+    def edit_message(self):
+        self._locked(self.engine.message.set_text, self.text.get('1.0', 'end').replace(GAP, ' '))
+        self._shown = self.engine.message.version
+
+    def _say(self, text, asked=False):
+        if text and not self.voice.say(text) and asked:
+            self.notify('La voz está apagada: actívala con el botón de arriba.')
 
     def _locked(self, action, *args):
         with self.worker.lock:
             return action(*args)
 
-    def edit_message(self):
-        self._locked(self.engine.message.set_text, self.text.get('1.0', 'end'))
-        self._shown = self.engine.message.version
-
     def add_word(self, word):
         self._say(self._locked(self.engine.add_word, word))
 
-    def type_letter(self, letter):
-        self._locked(self.engine.message.add_letter, letter)
-
-    def _show_candidates(self, top):
-        """Tres letras más probables; quedan visibles al bajar la mano para poder corregir."""
-        self.candidates = [letter for letter, _ in top]
-        for i, b in enumerate(self.candidate_buttons):
-            letter, score = top[i]
-            b.configure(text=f'{letter} {score:.0%}', state='normal')
-
-    def use_candidate(self, index):
-        if index < len(self.candidates):
-            current = self.worker.snapshot.view.label
-            self._locked(self.engine.choose_letter, self.candidates[index], current)
-
-    def use_suggestion(self, index):
-        if index < len(self.suggestions):
-            word = self.suggestions[index]
-            if self._locked(self.engine.message.accept_suggestion, word):
-                self._say(word.lower() if self.engine.voice_mode == 'palabra' else None)
+    def use_suggestion(self, word):
+        if self._locked(self.engine.message.accept_suggestion, word):
+            self._say(word.lower() if self.engine.voice_mode == 'palabra' else None)
 
     def accept(self):
         self._say(self._locked(self.engine.accept_pending))
@@ -379,23 +646,24 @@ class App(Sections):
         self._locked(self.engine.discard_pending)
 
     def enter(self):
-        if self.engine.pending:
-            self.accept()
-        else:
-            self.speak()
+        self.accept() if self.engine.pending else self.speak()
 
     def escape(self):
         if self.worker.recorder is not None:
             self.cancel_recording()
-        else:
+        elif self.engine.pending:
             self.discard()
+        elif self.presenting:
+            self.toggle_present()
+        elif self.engine.guide:
+            self.stop_practice()
+        elif self.section != 'inicio':
+            self.leave()
+        self.root.focus_set()
 
     def speak(self):
         self._locked(self.engine.message.space)
-        self._say(self.engine.message.spoken)
-
-    def finish_phrase(self):
-        self._say(self._locked(self.engine.finish_phrase))
+        self._say(self.engine.message.spoken, True)
 
     def space(self):
         self._say(self._locked(self.engine.finish_word))
@@ -403,216 +671,62 @@ class App(Sections):
     def undo(self):
         self._locked(self.engine.message.undo)
 
-    def undo_word(self):
-        self._locked(self.engine.message.undo_word)
-
     def clear(self):
         with self.worker.lock:
             self.engine.message.clear()
             self.engine.pending = None
             self.engine.confirmer.reset()
 
+    def copy(self):
+        """Salida universal: pegar el mensaje en cualquier otra aplicación."""
+        self.root.clipboard_clear()
+        self.root.clipboard_append(self.engine.message.text)
+        self.notify('Mensaje copiado: pégalo con Ctrl+V donde quieras.')
+
     def toggle_voice(self):
         self.voice.enabled = not self.voice.enabled
-        self._labels()
+        self._voice_label()
         self._save_settings()
 
-    # ---------- grabaciones ----------
-    def _record(self, job, kind, repetitions):
-        self.job = job
-        self.message = ''
-        self.worker.start_recording(Recorder(kind, repetitions))
+    def _voice_label(self):
+        self.voice_button.configure(text='🔊 Voz' if self.voice.enabled else '🔇 Sin voz')
+
+    # ---------- presentación ----------
+    def toggle_present(self):
+        """Pantalla completa: solo cámara, letra y mensaje gigantes."""
+        self.presenting = not self.presenting
+        if self.presenting:
+            if self.section != 'inicio':
+                self.leave()
+            self._layout = [(w, w.pack_info()) for w in self.left.pack_slaves()]
+            self.head.pack_forget()
+            self.side.pack_forget()
+            for w, _ in self._layout:
+                if w not in (self.text, self.stage):
+                    w.pack_forget()
+            self.text.configure(font=(FONT, 46, 'bold'))
+            self.ring.place_forget()
+            self.big_ring.place(relx=1., x=-16, y=16, anchor='ne')
+            self.exit_hint.place(x=8, y=8)
+        else:
+            for w, _ in self._layout:
+                w.pack_forget()
+            for w, info in self._layout:
+                w.pack(**info)
+            self.side.pack(side='right', fill='y', padx=(12, 0), before=self.left)
+            self.head.pack(fill='x', padx=14, pady=(8, 6), before=self.left.master)
+            self.text.configure(font=(FONT, 24, 'bold'))
+            self.big_ring.place_forget()
+            self.exit_hint.place_forget()
+            self.ring.place(relx=1., x=-8, y=8, anchor='ne')
+        self.root.attributes('-fullscreen', self.presenting)
         self.root.focus_set()
 
-    def calibrate(self):
-        self._record(('calibrar',), 'calibrar', 1)
-
-    def cancel_recording(self):
-        if self.worker.recorder is not None:
-            self.worker.cancel_recording()
-            self.job = None
-            self.message = 'Grabación cancelada; no se guardó nada.'
-
-    def teach_letter(self):
-        self.show('ensenar')
-        self.teach_category.set('letra')
-        self.teach_name.delete(0, 'end')
-        self.teach_name.focus_set()
-
-    def start_teaching(self):
-        try:
-            name = clean_label(self.teach_name.get())
-            category, kind = self.teach_category.get(), self.teach_kind.get()
-            if category == 'letra' and (len(name) != 1 or not name.isalpha()):
-                raise ValueError('Una letra se nombra con un solo carácter (A–Z o Ñ).')
-            existing = [s for s in self.store.samples() if s.label == name]
-            if existing and existing[0].kind != kind:
-                raise ValueError(f'«{name}» ya existe como seña {existing[0].kind}.')
-            if existing and self.store.meta(name)['categoria'] != category:
-                raise ValueError(f'«{name}» ya existe en la otra categoría.')
-            if not self.consent.get():
-                raise ValueError('Marca la casilla de autorización.')
-            count = min(max(int(self.teach_count.get()), 1), 10)
-        except (ValueError, tk.TclError) as exc:
-            self.teach_report.configure(text=str(exc), fg=WARN)
-            return
-        self.teach_report.configure(text=f'Grabando {count} ejemplos. Sigue las instrucciones de la cámara.',
-                                    fg=FG)
-        self._record(('ensenar', name, kind, category, self.teach_origin.get()), kind, count)
-
-    def start_test(self, text):
-        try:
-            name = clean_label(text)
-        except ValueError as exc:
-            self._report(str(exc))
-            return
-        samples = [s for s in self.store.samples() if s.label == name]
-        if len(samples) < MIN_SAMPLES:
-            self._report(f'«{name}» necesita al menos {MIN_SAMPLES} ejemplos antes de probarla.')
-            return
-        self._report('Haz la seña tres veces. Estas capturas no se guardan.')
-        self._record(('probar', name, samples[0].kind, self.store.meta(name)['categoria']),
-                     samples[0].kind, TEST_TRIES)
-
-    def _report(self, text, color=FG):
-        self.message = text
-        target = self.library_report if self.section == 'biblioteca' else self.teach_report
-        target.configure(text=text, fg=color)
-
-    def _recording_done(self, recorder):
-        job, self.job = self.job, None
-        if not job:
-            return
-        if job[0] == 'calibrar':
-            try:
-                self.profile = estimate_profile(recorder.samples[0])
-                save_profile(self.profile_path, self.profile)
-                self._apply_profile()
-                quality = self.profile.valid_frames / max(len(recorder.samples[0]), 1)
-                self.message = f'Calibración lista (manos visibles en {quality:.0%} de los cuadros).'
-            except (ValueError, OSError) as exc:
-                self.message = str(exc)
-            self._labels()
-        elif job[0] == 'probar':
-            _, name, kind, category = job
-            r = independent_test(self.store.samples(category), name, kind, recorder.samples, MIN_SAMPLES,
-                                 self.strictness)
-            advice = ('Funciona.' if r['aciertos'] >= 2 else
-                      'Añade ejemplos de esta persona (Biblioteca → Mis señas → Ampliar).')
-            extra = f' Confundida con: {", ".join(r["confundidos"])}.' if r['confundidos'] else ''
-            self._report(f'Prueba de «{name}»: {r["aciertos"]}/{r["total"]} reconocidas, '
-                         f'{r["rechazados"]} rechazadas.{extra} {advice}', OK if r['aciertos'] >= 2 else WARN)
-        else:
-            self._save_lesson(recorder, *job[1:])
-
-    def _save_lesson(self, recorder, name, kind, category, origin):
-        """Guarda solo los ejemplos buenos y pide repetir los que faltan."""
-        problems, good = [], []
-        for frames in recorder.samples:
-            problem = check_sample(frames, kind)
-            if problem:
-                problems.append(problem)
-            else:
-                good.append(frames)
-        old = [s.frames for s in self.store.samples() if s.label == name]
-        odd = {i - len(old) for i in outliers(old + good, kind) if i >= len(old)}
-        if odd:
-            problems += ['distinto de los demás'] * len(odd)
-            good = [f for i, f in enumerate(good) if i not in odd]
-        try:
-            for frames in good:
-                self.store.add(name, kind, frames, consent=True)
-            if good:
-                self.store.set_meta(name, category, origin)
-        except (ValueError, OSError) as exc:
-            self._report(f'No se guardó: {exc}', WARN)
-            return
-        total = len(old) + len(good)
-        missing = max(SAMPLES_PER_SIGN - total, 0)
-        text = f'«{name.replace("_", " ")}»: {len(good)} ejemplos guardados (total {total}).'
-        if problems:
-            text += f' Descartados {len(problems)}: {"; ".join(sorted(set(problems)))}.'
-        if missing:
-            text += f' Faltan {missing}: pulsa «Grabar ejemplos» otra vez.'
-            self.teach_count.set(missing)
-        else:
-            text += ' Ahora pulsa «Probar» con intentos nuevos.'
-            self.teach_count.set(SAMPLES_PER_SIGN)
-        self._report(text, WARN if problems or missing else OK)
-        self.rebuild(check=name, prefix=text)
-
-    def conflict_text(self, samples, name=None):
-        found = conflicts(samples, name)
-        if not found:
-            return ''
-        pairs = '; '.join(f'{a} y {b}' for a, b, _ in found[:4])
-        return f'Atención, señas muy parecidas: {pairs}. Hazlas más distintas.'
-
-    def rebuild(self, check=None, prefix=''):
-        """Recalcula los reconocedores fuera del hilo de la ventana."""
-        result = {}
-
-        def work():
-            result['models'] = self._recognizers()
-            if check:
-                samples = self.store.samples(self.store.meta(check)['categoria'])
-                result['test'] = self_test([s for s in samples], MIN_SAMPLES)
-                result['conflict'] = self.conflict_text(samples, check)
-
-        thread = threading.Thread(target=work, daemon=True)
-        thread.start()
-
-        def wait():
-            if self._closing:
-                return
-            if thread.is_alive():
-                self.root.after(100, wait)
-                return
-            if 'models' not in result:
-                self.message = 'No se pudo actualizar el vocabulario.'
-                return
-            with self.worker.lock:
-                self.engine.recognizer, self.engine.letters = result['models']
-                self.engine.reset()
-            self._refresh_vocabulary()
-            self.refresh_library()
-            test = result.get('test')
-            if test and test['total']:
-                text = (f'{prefix} Autoevaluación: {test["correctas"]}/{test["total"]}. '
-                        f'{result["conflict"]}')
-                self.message = text
-                self.teach_report.configure(text=text)
-
-        wait()
-
     # ---------- utilidades ----------
-    def background(self, work, done):
-        """Cálculos largos fuera del hilo de la ventana."""
-        result = {}
-
-        def run():
-            try:
-                result['value'] = work()
-            except Exception as exc:
-                result['value'] = f'No se pudo calcular: {exc}'
-
-        thread = threading.Thread(target=run, daemon=True)
-        thread.start()
-
-        def wait():
-            if self._closing:
-                return
-            if thread.is_alive():
-                self.root.after(100, wait)
-            else:
-                done(result['value'])
-
-        wait()
-
     def ask(self, title, question):
         return messagebox.askyesno(title, question, parent=self.root, default='no')
 
-    def _window(self, title):
+    def window(self, title):
         win = tk.Toplevel(self.root, bg=PANEL, padx=18, pady=14)
         win.title(title)
         win.transient(self.root)
@@ -623,7 +737,8 @@ class App(Sections):
         if self._closing:
             return
         self._closing = True
-        self.animation.stop()
+        self.hand.stop()
+        self.preview.stop()
         self.worker.stop()
         self.voice.close()
         self.root.destroy()

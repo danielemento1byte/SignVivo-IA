@@ -1,13 +1,13 @@
 # Contribuir a SeñaViva AI
 
 ## Señas y bibliotecas
-1. **Crear:** *Enseñar señas*, 5 a 10 ejemplos, con la procedencia correcta.
-2. **Validar:** pulsa *Probar* con capturas nuevas, prueba con otra persona y revisa *Conflictos*.
+1. **Crear:** *Menú → Enseñar una seña*, 5 a 10 ejemplos, con la procedencia correcta.
+2. **Validar:** pulsa *Probar*, prueba con otra persona y usa *Revisar todas* para ver señas parecidas.
    Para marcar una seña como «LSP revisada», debe revisarla una persona usuaria de LSP.
 3. **Exportar:** *Biblioteca → Mis señas → Exportar*, elige licencia. Exige consentimiento de quien grabó.
 4. **Compartir:** abre un *pull request* que añada el `.svp` a `bibliotecas/` con una entrada en su
    README (nombre, señas, estado, licencia, quién revisó —solo si desea figurar—).
-5. **Importar:** *Biblioteca → Importar* (o *Incluido → Instalar*) y después *Comprobar* cada seña.
+5. **Importar:** *Biblioteca → Paquetes* y después *Probar* cada seña.
 6. **Corregir:** abre una incidencia indicando paquete, seña y motivo.
 
 ## Estados

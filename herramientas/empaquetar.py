@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 FILES = ['main.py', 'INSTALAR.bat', 'INICIAR.bat', 'DIAGNOSTICO.bat', 'README.md', 'requirements.txt',
          'requirements-dev.txt', '.gitignore', '.gitattributes', 'CLAUDE.md', 'ESTADO_FINAL.md', 'CONTRIBUTING.md', 'LICENSE']
 FOLDERS = ['senaviva', 'modelos', 'tests', 'herramientas', 'docs', 'cloud', 'bibliotecas']
-SUFFIXES = {'.py', '.md', '.json', '.txt', '.png', '.jpg', '.onnx', '.ipynb', '.html', '.svp', ''}
+SUFFIXES = {'.py', '.md', '.json', '.txt', '.png', '.jpg', '.onnx', '.npz', '.ipynb', '.html', '.svp', ''}
 SECRET = re.compile(rb'KGAT_[A-Za-z0-9]{8,}|ghp_[A-Za-z0-9]{20,}')
 
 

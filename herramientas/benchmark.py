@@ -53,7 +53,7 @@ def main():
     import cv2
     import mediapipe as mp
     from senaviva.tracking import HandsTracker, unpack_hands
-    from senaviva.asl.classifier import ASLClassifier
+    from senaviva.alphabet import Alphabet
     from senaviva.gestures import Recognizer, Sample
     from senaviva.config import ASL_DIR
     out['importar_s'] = round(time.perf_counter() - start, 2)
@@ -79,9 +79,9 @@ def main():
     with HandsTracker() as tracker:
         out['detector_sin_manos_ms'] = milliseconds(lambda i: tracker.process(blank))
 
-    asl = ASLClassifier()
-    points = np.random.default_rng(0).uniform(100, 400, (21, 2)).astype(np.float32)
-    out['asl_clasificador_ms'] = milliseconds(lambda i: asl.predict(points, i / 30), 200)
+    alphabet = Alphabet()
+    points = alphabet.guides['L']
+    out['alfabeto_ms'] = milliseconds(lambda i: alphabet.predict(points, i / 30), 200)
 
     from conftest import moving, still
     poses = [tuple(int(b) for b in f'{k:05b}') for k in range(1, 11)]

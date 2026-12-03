@@ -4,7 +4,7 @@ import numpy as np
 from .gestures import (DYNAMIC_LIMITS, STATIC_LIMITS, Recognizer, Sample, _distances, dtw_distance,
                        frame_vector, sequence_descriptor)
 
-MIN_VISIBLE = .8
+MIN_VISIBLE = .65       # tolera parpadeos del detector con poca luz
 STILL_LIMIT = 1.2       # palmas que puede desplazarse la muñeca en una seña fija
 MOTION_MINIMUM = .45    # cambio mínimo (palmas) para considerarla con movimiento
 

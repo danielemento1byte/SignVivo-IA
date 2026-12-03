@@ -101,5 +101,5 @@ def test_detector_searches_one_hand_only_when_enough():
     pair = np.stack([frame(hand(OPEN, at=(.3, .6)), hand(FIST, at=(.7, .6)))] * 10)
     engine = Engine(Recognizer([Sample('DOS', 'fija', pair)] * 3))
     assert engine.hands_needed == 2
-    engine.set_mode('asl')
+    engine.set_mode('letras')
     assert engine.hands_needed == 1

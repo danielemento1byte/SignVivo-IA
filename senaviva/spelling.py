@@ -1,7 +1,8 @@
-"""Sugerencias de ortografía y autocompletado en español, locales y opcionales.
+"""Sugerencias de palabras en español, locales y opcionales. Nunca modifica el mensaje: solo propone.
 
-Lista propia y corta. Nunca modifica el mensaje: solo propone.
+Usa lo que la cámara dudó en cada letra: si leyó «HOLS» pero la S podía ser A, propone HOLA.
 """
+import math
 import unicodedata
 
 WORDS = """
@@ -19,7 +20,7 @@ yo tú él ella nosotros ustedes ellos mi tu su nuestro este esta ese esa aquí 
 qué quién cuándo dónde cómo cuánto porqué porque para con sin sobre entre desde hasta
 ser estar tener hacer ir venir ver mirar oír hablar decir saber conocer pensar creer sentir gustar
 caminar correr salir entrar abrir cerrar comprar vender pagar dar tomar traer llevar esperar buscar
-encontrar llamar preguntar responder jugar trabajar viajar volver empezar terminar repetir
+encontrar llamar preguntar responder jugar viajar volver empezar terminar repetir
 hoy mañana ayer ahora luego después antes siempre nunca tarde temprano pronto semana mes año hora minuto
 lunes martes miércoles jueves viernes sábado domingo enero febrero marzo abril mayo junio julio agosto
 septiembre octubre noviembre diciembre
@@ -30,7 +31,7 @@ feliz triste enojado cansado enfermo sano contento preocupado tranquilo nervioso
 pan arroz leche fruta manzana plátano pollo pescado carne sopa ensalada café té jugo azúcar sal
 mesa silla cama puerta ventana ropa zapato dinero precio boleto carro bus tren avión bicicleta
 perro gato animal planta árbol flor sol luna lluvia viento tierra mar río cerro
-sistema señas lengua señal manos cámara calibrar guardar borrar enviar compartir biblioteca
+sistema señas lengua señal manos cámara calibrar guardar borrar enviar compartir
 ingeniería industrial sistemas ciencia tecnología inteligencia artificial innovación comunidad
 Ana Carlos Daniel Diego José Juan Luis María Pedro Rosa Sofía Lucía Miguel Jesús Sergio Alejandro
 """.split()
@@ -57,23 +58,33 @@ def _one_edit(a, b):
     return any(long[:i] + long[i + 1:] == short for i in range(len(long)))
 
 
-def suggest(word, extra=(), limit=4):
-    """Hasta `limit` propuestas: primero completar, después corregir."""
+def suggest(word, extra=(), limit=4, options=()):
+    """Hasta `limit` propuestas para lo deletreado hasta ahora.
+
+    `options`: por cada letra, {lectura posible: probabilidad} según la cámara.
+    """
     key = plain(word)
     if len(key) < 2:
         return []
-    pool, seen = [], set()
+    pool = {}
     for w in [*extra, *WORDS]:
-        p = plain(w)
-        if p not in seen:
-            seen.add(p)
-            pool.append((w, p))
-    exact = [w for w, p in pool if p == key and w.lower() != word.lower()]
-    complete = [w for w, p in pool if p.startswith(key) and p != key]
-    known = any(w.lower() == word.lower() for w, _ in pool)    # bien escrita: no se corrige
-    fix = [w for w, p in pool if _one_edit(key, p)] if len(key) >= 3 and not known else []
-    out = []
-    for w in exact + complete + fix:
-        if w.upper() not in out:
-            out.append(w.upper())
-    return out[:limit]
+        pool.setdefault(plain(w), w)
+    known = word.lower() in {w.lower() for w in pool.values()}       # bien escrita: no se corrige
+    scores = {}
+    for p, w in pool.items():
+        if w.lower() == word.lower() or len(p) < len(key) - 1:
+            continue
+        cost = None
+        if len(p) >= len(key):
+            total = .35 * (len(p) - len(key))                         # letras que faltan por señar
+            for i, letter in enumerate(key):
+                if p[i] == letter:
+                    continue
+                seen = options[i].get(p[i].upper(), 0.) if i < len(options) else 0.
+                total += 9. if seen < .02 else .6 - math.log(seen)
+            cost = total if total < 7 else None
+        if cost is None and len(key) >= 3 and not known and _one_edit(key, p):
+            cost = 5.
+        if cost is not None and not (known and len(p) == len(key)):
+            scores[w.upper()] = cost
+    return sorted(scores, key=lambda w: (scores[w], len(w)))[:limit]

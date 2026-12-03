@@ -1,71 +1,60 @@
 <!doctype html>
 <html lang="es">
 <meta charset="utf-8">
-<title>SeñaViva AI 1.0 · Manual</title>
+<title>SeñaViva AI · Manual</title>
 <style>
-body{font:15px/1.5 "Segoe UI",sans-serif;max-width:820px;margin:24px auto;padding:0 18px;color:#14202f}
-h1{margin-bottom:0}h2{border-bottom:2px solid #38c6e8;padding-bottom:3px;margin-top:28px}
+body{font:16px/1.5 "Segoe UI",sans-serif;max-width:820px;margin:24px auto;padding:0 18px;color:#14202f}
+h1{margin-bottom:0}h2{border-bottom:2px solid #38c6e8;padding-bottom:3px;margin-top:28px}img{width:100%}
 table{border-collapse:collapse;width:100%}td,th{border:1px solid #bbc8d6;padding:5px 8px;text-align:left;vertical-align:top}
 .aviso{background:#fff4d6;border-left:5px solid #f0a500;padding:8px 12px}
 @media print{body{margin:0;max-width:none}h2{break-after:avoid}}
 </style>
-<h1>SeñaViva AI 1.0</h1>
-<p>Señas hechas con las manos → texto y voz en español, en su computadora y sin Internet. Para imprimir: <b>Ctrl + P</b>.</p>
-<p class="aviso">Es un prototipo de apoyo a la comunicación. <b>No es un traductor</b> de Lengua de Señas Peruana (LSP) y puede equivocarse.</p>
+<h1>SeñaViva AI</h1>
+<p>Deletrea con la mano y la computadora lo escribe y lo dice. Para imprimir: <b>Ctrl + P</b>.</p>
+<p class="aviso">Es un apoyo, <b>no un traductor</b> de Lengua de Señas Peruana (LSP), y puede equivocarse.</p>
 
-<h2>1. Instalar y abrir</h2>
-<ol><li>Instale Python 3.11 de 64 bits.</li><li>Doble clic en <b>INSTALAR.bat</b> (necesita Internet solo esa vez).</li><li>Doble clic en <b>INICIAR.bat</b>. Si algo falla: <b>DIAGNOSTICO.bat</b>.</li></ol>
+<h2>1. Abrir</h2>
+<p>La primera vez: instala Python 3.11 y pulsa <b>INSTALAR.bat</b>. Después, siempre <b>INICIAR.bat</b>. Si algo falla: <b>DIAGNOSTICO.bat</b>.</p>
 
-<h2>2. La pantalla</h2>
-<p>A la izquierda están la cámara, la lectura actual y el <b>mensaje</b>, que puede corregir escribiendo. A la derecha: Deletreo, Comunicación, Enseñar señas, Biblioteca y Configuración.</p>
-<table><tr><th>Botón</th><th>Qué hace</th></tr>
-<tr><td>✔ Confirmar (Enter) / ✖ Descartar (Esc)</td><td>Cuando la aplicación duda, nada se escribe ni se pronuncia hasta que usted confirme.</td></tr>
-<tr><td>Hablar</td><td>Pronuncia todo el mensaje.</td></tr>
-<tr><td>Terminar frase</td><td>Cierra la palabra; con voz «por frase», la pronuncia.</td></tr>
-<tr><td>Espacio · Borrar letra · Borrar palabra · Limpiar</td><td>Editan el mensaje.</td></tr></table>
+<h2>2. Calibración: se adapta a ti</h2>
+<ol><li>Levanta la mano abierta frente a la cámara (5 segundos).</li>
+<li>Deletrea HOLA a tu ritmo siguiendo los dibujos y baja la mano.</li></ol>
+<p>Queda guardado. La barra <b>Mi velocidad</b> lo hace más lento o más rápido. Para repetirlo: <b>Medir mi ritmo</b>.</p>
 
-<h2>3. Calibración</h2>
-<p><b>Configuración y calibración → Calibrar.</b> Luz de frente, mano abierta y completa hasta que termine la cuenta. Mide el tamaño de la mano, la mano que usa y cuántos cuadros se vieron bien; con ello avisa si está muy cerca o lejos y adapta el modelo para personas zurdas. Sirve para todas las señas. Repítala si cambia la persona.</p>
+<h2>3. Deletreo (botón Letras)</h2>
+<img src="captura_letras.png" alt="Pantalla de letras">
+<table><tr><th>Quiero…</th><th>Hago…</th></tr>
+<tr><td>Escribir una letra</td><td>La muestro hasta que se cierre el círculo verde.</td></tr>
+<tr><td><b>Un espacio</b></td><td><b>Abro la mano con los dedos separados</b>, bajo la mano un momento, o pulso <b>Espacio</b>. Se ve la marca ␣.</td></tr>
+<tr><td>Letra doble (LL, RR)</td><td>Deslizo un poco la mano hacia un lado, o sigo mostrando la letra hasta que se llene el círculo ámbar.</td></tr>
+<tr><td>Corregir</td><td>Elijo otra en «¿Era otra?», una palabra sugerida, o pulso <b>Borrar</b>.</td></tr>
+<tr><td>J, Ñ, Z</td><td>Hago la I, la N o la D y después el movimiento de la flecha (experimental).</td></tr></table>
+<p>Consejo: mano quieta a la altura del hombro, palma hacia la cámara y luz de frente. Con poca luz la cámara va más lenta.</p>
 
-<h2>4. Comunicación</h2>
-<p>Reconoce sus señas y, si está activado, cinco señas del <b>modelo del corpus</b> (ADIVINA, CASA, CAMINAR, MUJER, MEJOR). El modelo acertó 78 % al distinguir entre esas cinco en videos no usados para entrenar, pero confunde con ellas muchos otros movimientos: por eso <b>siempre pide confirmación</b>.</p>
+<h2>4. Aprender y practicar</h2>
+<ul><li><b>Pulsa una letra</b> de la derecha: verás cómo se hace. Verde = dedo bien, rojo = dedo por corregir.</li>
+<li><b>Enseñarle mi forma</b>: si una letra te falla, grábala con tu mano (12 segundos) y la leerá mejor.</li>
+<li><b>Mi texto o discurso</b>: pega un texto o abre un archivo y pulsa <b>Practicar</b>. Te marca la letra que toca. Es práctica <i>guiada</i>: acepta la letra esperada aunque no sea la más clara.</li></ul>
 
+<h2>5. Enseñar señas (botón Señas)</h2>
+<ol><li>Pulsa <b>＋ Enseñar una seña</b> y escribe qué significa.</li>
+<li>Elige si es quieta o con movimiento, marca la autorización y pulsa <b>Grabar</b>. Son cinco ejemplos.</li>
+<li>Pulsa <b>Probar si la reconoce</b>. Cuando la app duda, pregunta «¿Dijiste…?» antes de escribir.</li></ol>
+<p>Marca «LSP revisada» solo si la revisó una persona usuaria de LSP.</p>
 
-<h2>5. Enseñar señas</h2>
-<ol><li>Escriba la palabra y elija <i>Palabra</i> o <i>Letra</i>, <i>Fija</i> o <i>Con movimiento</i>.</li>
-<li>Indique la procedencia. Use «LSP revisada» solo si una persona usuaria de LSP la revisó; no invente señas y las presente como LSP.</li>
-<li>Marque la autorización y pulse <b>Grabar ejemplos</b> (5 a 10). Varíe un poco distancia y ángulo.</li>
-<li>La aplicación descarta ejemplos con manos perdidas, movimiento inadecuado o muy distintos, y pide repetir solo los que faltan.</li>
-<li>Pulse <b>Probar</b>: haga la seña tres veces más. Esas capturas no se guardan.</li></ol>
-<p>Con movimiento: manos quietas al inicio, haga la seña y deténgase. Si avisa de señas parecidas, hágalas más distintas. Para ampliar, renombrar, eliminar o reevaluar, vaya a <b>Biblioteca → Mis señas</b>.</p>
+<h2>6. Biblioteca, Importar y exportar (Menú)</h2>
+<p><b>Mis señas</b>: probar, ampliar, renombrar, eliminar o exportar a un archivo .svp. <b>Cotidianas</b>: lista de expresiones útiles por enseñar (no traen la seña). <b>Paquetes</b>: Importar señas de otras personas. Un paquete guarda puntos de las manos, nunca video ni nombres; compártelo solo con permiso de quien se grabó.</p>
 
-<h2>6. Deletreo</h2>
-<p>Al abrir la aplicación ya está activo el <b>alfabeto incluido (A–Z)</b>, que es el de la lengua de señas <b>estadounidense (ASL), no el peruano</b>. J y Z son experimentales. «¿Era otra?» permite elegir una de las tres letras más probables y «Ver alfabeto» muestra las fotos. Si retira la mano 1,5 s, la palabra se cierra y se pronuncia. Cada letra confirmada se añade a la palabra; no se pronuncian sueltas. Para <b>repetir</b> una letra baje la mano un instante. <b>Espacio</b> termina y pronuncia la palabra. Las sugerencias solo cambian el texto si usted las pulsa. El teclado en pantalla siempre funciona.</p>
-<p class="aviso">No se incluye el alfabeto manual peruano porque no se halló un modelo o referencia que pudiera verificarse y redistribuirse. Enséñelo con ayuda de una persona usuaria de LSP (J, Ñ y Z u otras con movimiento: «Con movimiento»). El alfabeto incluido <b>no</b> sustituye al peruano.</p>
+<h2>7. Presentar</h2>
+<p><b>Presentar (F11)</b> muestra cámara, letra y mensaje en grande. <b>Esc</b> sale. Con <b>Copiar</b> pegas el mensaje en cualquier otro programa. Antes de exponer: laptop enchufada, luz de frente y repite la calibración.</p>
 
-<h2>7. Biblioteca</h2>
-<table><tr><th>Pestaña</th><th>Qué contiene</th></tr>
-<tr><td>Incluido</td><td>Alfabeto A–Z activo en Deletreo (ASL, estadounidense), foto de cada letra y los paquetes de la carpeta <b>bibliotecas</b> para instalar.</td></tr>
-<tr><td>Cotidianas</td><td>Saludos, cortesía, necesidades, respuestas, personas y lugares, acciones. Muestra cuáles ya enseñó; permite enseñar, escribir en el mensaje, exportar e importar. <b>No traen la seña.</b></td></tr>
-<tr><td>Mis señas</td><td>Sus señas con vista previa: comprobar, ampliar, renombrar, eliminar, autoevaluar, conflictos, exportar e importar.</td></tr></table>
-<h2>8. Importar y exportar (.svp)</h2>
-<ul><li><b>Exportar</b>: una, varias o todas las señas, con la licencia que usted elija.</li>
-<li><b>Importar</b>: el archivo se revisa completo antes de guardar. Si hay señas repetidas puede conservar las suyas, sumar ejemplos, reemplazar o renombrar.</li>
-<li><b>Comprobar</b>: haga la seña tres veces; si falla, añada ejemplos solo de esa seña.</li>
-<li><b>Compartir en abierto</b>: añada su .svp a la carpeta <b>bibliotecas</b> del proyecto (ver CONTRIBUTING.md).</li></ul>
-<p>Un paquete guarda puntos de las manos normalizados, sin video, fotos ni nombres de personas. Aun así describen cómo se mueve alguien: <b>compártalos con su consentimiento</b>. Que un paquete esté publicado no prueba que sus señas sean correctas.</p>
+<h2>8. Problemas</h2>
+<table><tr><td>No abre la cámara</td><td>Cierra Zoom o Teams y revisa el permiso de cámara de Windows.</td></tr>
+<tr><td>Va lento</td><td>Enciende una luz. Si sigue, Menú → Ajustes → Modo ECO.</td></tr>
+<tr><td>Escribe letras que no quería</td><td>Mueve «Mi velocidad» hacia Lento.</td></tr>
+<tr><td>Repite letras sin querer</td><td>Menú → Ajustes → «Repetirla si sigo» en 0.</td></tr>
+<tr><td>Sin voz</td><td>Revisa el botón de voz, el volumen y que Windows tenga una voz en español.</td></tr></table>
 
-<h2>9. Antes de una exposición</h2>
-<ol><li>Laptop enchufada, luz de frente, fondo despejado.</li><li>DIAGNOSTICO.bat y prueba de voz.</li><li>Calibre, enseñe 5 a 10 señas y pruébelas con otra persona.</li></ol>
-
-<h2>10. Problemas</h2>
-<table><tr><th>Síntoma</th><th>Qué hacer</th></tr>
-<tr><td>No abre la cámara</td><td>Cierre Zoom/Teams y revise el permiso de cámara de Windows.</td></tr>
-<tr><td>Va lento</td><td>Active Modo ECO y cierre otros programas.</td></tr>
-<tr><td>Propone señas que no hizo</td><td>Desactive el modelo del corpus o active «Más exigente».</td></tr>
-<tr><td>Rechaza una seña correcta</td><td>Recalibre y añada ejemplos variados.</td></tr>
-<tr><td>Sin voz</td><td>Revise el volumen e instale una voz en español en Windows.</td></tr></table>
-
-<h2>11. Límites</h2>
-<p>Reconoce señas aisladas, no frases continuas ni gramática de LSP. Solo observa las manos (no rostro ni cuerpo). No hay precisión medida con usuarios reales ante la cámara; una seña grabada por una persona puede no funcionar con otra.</p>
+<h2>9. Límites</h2>
+<p>Lee letras y señas aisladas, no frases ni gramática de LSP, y solo mira las manos. Con una persona nueva acertó el 88 % de las letras en fotos. El alfabeto oficial está en la guía de LSP del Minedu (enlace en el Menú).</p>
 </html>

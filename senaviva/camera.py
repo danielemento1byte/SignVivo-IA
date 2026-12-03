@@ -5,8 +5,11 @@ import threading
 import time
 import traceback
 
+import numpy as np
+
+from .drawing import draw_on_camera
 from .engine import View, isotropic
-from .tracking import HandsTracker, draw_hands
+from .tracking import HandsTracker
 
 LOW_LIGHT = 55
 ECO = {'model_complexity': 0, 'detect_width': 480, 'fps': 15}
@@ -24,6 +27,16 @@ class Snapshot:
     dark: bool = False
     error: str = ''
     recording: str = ''
+
+
+def brighten(frame, target=95):
+    """Aclara imágenes oscuras para que se vea la persona y el detector encuentre la mano."""
+    import cv2
+    mean = float(frame[::8, ::8].mean())
+    if mean >= 70:
+        return frame
+    gamma = max(.35, np.log(target / 255) / np.log(max(mean, 4.) / 255))
+    return cv2.LUT(frame, (255 * (np.arange(256) / 255) ** gamma).astype(np.uint8))
 
 
 def open_camera(index):
@@ -47,7 +60,7 @@ class CameraWorker(threading.Thread):
         self.opener, self.tracker_class = opener, tracker
         self.lock = threading.Lock()      # protege motor y grabador
         self.stopping = threading.Event()
-        self.capture = None            # se conserva al cambiar de detector
+        self.capture = None               # se conserva al cambiar de detector
         self.recorder = None
         self.finished = None              # grabador completado, lo recoge la ventana
         self.snapshot = Snapshot(0, None, View(status='Iniciando cámara…'))
@@ -84,11 +97,9 @@ class CameraWorker(threading.Thread):
             self._release()
 
     def _tracker_key(self):
-        # grabar y calibrar siempre ven las dos manos
-        if self.recorder:
+        if self.recorder:            # grabar y calibrar siempre ven las dos manos
             return self.eco, 2, .55
-        # el alfabeto incluido usa la misma sensibilidad con la que se diseñó
-        return self.eco, self.engine.hands_needed, .5 if self.engine.mode == 'asl' else .55
+        return self.eco, self.engine.hands_needed, .5 if self.engine.mode == 'letras' else .55
 
     def _session(self, tracker, settings, key):
         import cv2
@@ -112,7 +123,8 @@ class CameraWorker(threading.Thread):
                 self.stopping.wait(.05)
                 continue
             failures = 0
-            frame = cv2.flip(frame, 1)
+            dark = float(frame[::16, ::16].mean()) < LOW_LIGHT
+            frame = brighten(cv2.flip(frame, 1))
             now = time.perf_counter()
             raw = tracker.process(frame)
             h, w = frame.shape[:2]
@@ -121,7 +133,7 @@ class CameraWorker(threading.Thread):
                 if self.recorder:
                     done = self.recorder.update(isotropic(raw, w / h), now)
                     recording = f'{self.recorder.message}\n{self.recorder.problem}'.strip()
-                    view = View(hands=int((raw[:, 0, 0] == raw[:, 0, 0]).sum()), status='Grabando')
+                    view = View(hands=int(np.isfinite(raw).all(axis=(1, 2)).sum()), status='Grabando')
                     if done:
                         self.finished, self.recorder = self.recorder, None
                         self.engine.reset()
@@ -129,8 +141,7 @@ class CameraWorker(threading.Thread):
                     view = self.engine.process(raw, now, (w, h))
             if view.speak:
                 self.voice.say(view.speak)
-            dark = float(frame[::16, ::16].mean()) < LOW_LIGHT
-            draw_hands(frame, raw)
+            draw_on_camera(frame, raw, view.marks)
             if last is not None:
                 instant = 1 / max(now - last, 1e-3)
                 fps = instant if not fps else fps + .1 * (instant - fps)

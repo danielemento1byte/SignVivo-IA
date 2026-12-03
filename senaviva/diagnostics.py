@@ -42,6 +42,16 @@ def run(camera=0, use_camera=True, say=False) -> int:
             report(True, f'Detector de manos ({name})', f'{np.median(times) * 1000:.1f} ms sin manos')
     except Exception as exc:
         report(False, 'Detector de manos', str(exc))
+    from .alphabet import load_optional as load_alphabet
+    alphabet, error = load_alphabet()
+    if alphabet:
+        hand, times = next(iter(alphabet.guides.values())), []
+        for i in range(30):
+            start = time.perf_counter()
+            alphabet.predict(hand, i / 30)
+            times.append(time.perf_counter() - start)
+    report(bool(alphabet), 'Alfabeto peruano', f'{len(alphabet.letters)} letras; {np.median(times) * 1000:.1f} ms'
+           if alphabet else error or 'falta modelos/alfabeto_lsp.npz')
     try:
         from .asl.classifier import ASLClassifier
         model = ASL_DIR / 'asl_cnn_model.onnx'
@@ -53,10 +63,10 @@ def run(camera=0, use_camera=True, say=False) -> int:
             start = time.perf_counter()
             asl.predict(points, i / 30)
             times.append(time.perf_counter() - start)
-        report(digest == ASL_SHA256, 'Modelo ASL (letras)',
+        report(digest == ASL_SHA256, 'Modelo ASL (opcional)',
                f'{np.median(times) * 1000:.1f} ms; integridad {"correcta" if digest == ASL_SHA256 else "DISTINTA"}')
     except Exception as exc:
-        report(False, 'Modelo ASL (letras)', f'{exc} (el modo de señas propias funciona igual)', critical=False)
+        report(False, 'Modelo ASL (opcional)', f'{exc} (el alfabeto peruano funciona igual)', critical=False)
     from .lsp_model import load_optional
     lsp, error = load_optional()
     report(not error, 'Modelo LSP', error or (f'{len(lsp.vocabulary)} señas' if lsp else

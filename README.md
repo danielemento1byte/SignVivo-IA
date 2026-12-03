@@ -1,51 +1,47 @@
-# SeñaViva AI 1.0
+# SeñaViva AI
 
-Plataforma abierta y local para Windows: señas hechas con las manos → texto y voz en español,
-enseñanza de señas propias y bibliotecas compartibles. Funciona sin Internet una vez instalada.
+Deletrea con la mano frente a la cámara y la computadora lo escribe y lo dice en voz alta. Trae el
+**alfabeto manual peruano**, aprende tus propias señas y funciona en Windows sin Internet.
 
-![Pantalla de comunicación (manos sintéticas)](docs/captura_comunicar.png)
+![Deletreando (mano simulada)](docs/captura_letras.png)
 
-> Prototipo experimental de apoyo. **No es un traductor de Lengua de Señas Peruana (LSP)**, no
-> reconoce frases continuas y no tiene precisión medida con usuarios reales ante una webcam.
+> Prototipo de apoyo. **No traduce Lengua de Señas Peruana (LSP)**: lee letras y señas aisladas, no
+> frases ni gramática, y puede equivocarse. Falta la revisión de personas usuarias de LSP.
 
 ## Instalar y abrir
 1. Python 3.11 de 64 bits.
 2. Doble clic en `INSTALAR.bat` (Internet solo esa vez).
 3. Doble clic en `INICIAR.bat`. Problemas: `DIAGNOSTICO.bat`.
 
-Manual imprimible: [docs/manual.html](docs/manual.html) (también desde *Guía visual*).
+## Usar
+- **Primera vez:** mide tu mano y tu ritmo, y lo guarda. Luego la barra *Mi velocidad* lo ajusta.
+- **Letras:** muestra cada letra. **Mano abierta = espacio.** Letra doble: desliza la mano o sigue mostrándola.
+- **Guía:** pulsa una letra y verás cómo se hace y **qué dedo corregir**.
+- **Mi texto o discurso:** pega un texto o abre un archivo (Word, texto, imagen, PDF) y practícalo letra por letra.
+- **Señas:** enseña una seña con cinco ejemplos; después la reconoce y la dice.
+- **Presentar (F11):** todo en grande, a pantalla completa.
 
-## Qué hace
-| Sección | Contenido |
-|---|---|
-| Deletreo (inicial) | Alfabeto incluido A–Z (**ASL, estadounidense**) o letras propias; 3 candidatas, sugerencias y teclado |
-| Comunicación | Reconoce tus señas y escribe y pronuncia el mensaje |
-| Enseñar señas | 5–10 ejemplos, control de calidad, atípicos, conflictos y prueba con capturas nuevas |
-| Biblioteca | **Incluido** (alfabeto y paquetes compartidos) · **Cotidianas** (28 expresiones para enseñar) · **Mis señas** (vista previa, exportar, importar `.svp`) |
-| Configuración | Calibración, voz, confirmación, exigencia, ECO, manual |
+![Práctica guiada: el índice está por corregir](docs/captura_practica.png)
 
-![Biblioteca](docs/captura_cotidianas.png)
+Manual imprimible: [docs/manual.html](docs/manual.html).
 
-Lo dudoso no se escribe ni se pronuncia: se muestra «¿Quisiste decir…?» para confirmar.
+## Qué tan bien lee
+| Prueba del alfabeto | Aciertos | Correcta entre las 3 primeras |
+|---|---|---|
+| Una persona nueva, en lugares reales (598 fotos, 20 letras) | **88,0 %** | 99,0 % |
+| 4 800 fotos peruanas (24 letras) | 98,3 % * | 100 % |
 
-## Reconocimiento: alcance honesto
-- **Señas propias:** pocos ejemplos, vecinos próximos y DTW (solo NumPy). Dependen de quién grabó.
-- **Modelo del corpus** (apagado por defecto): ADIVINA, CASA, CAMINAR, MUJER, MEJOR. En videos no
-  usados para entrenar acertó 78,3 % (69 casos) al elegir **entre esas cinco**; responder siempre
-  MUJER habría dado 60,9 %. Ante otros movimientos su precisión al aceptar fue 14 %. Por eso
-  **siempre pide confirmación**.
-- **Alfabeto peruano:** no incluido. No se halló un recurso verificable y redistribuible.
-- **Vocabulario cotidiano:** como mensajes seleccionables; las señas deben enseñarse o importarse.
-- El alfabeto incluido para deletrear es el estadounidense (ASL): **no es LSP**. Sin precisión medida.
-
-Detalle: [docs/RESULTADOS.md](docs/RESULTADOS.md).
+\* Esas fotos pueden compartir manos con las de entrenamiento: la cifra prudente es la primera. Las
+dudas habituales son M/N, S/N y G/D; por eso ofrece la otra letra y sugiere la palabra. J, Ñ y Z (con
+movimiento) son experimentales y no están medidas. Detalle y límites: [docs/RESULTADOS.md](docs/RESULTADOS.md).
 
 ## Arquitectura
 ```
-cámara → MediaPipe (21 puntos por mano) → engine.py ─► propuesta / mensaje ─► voz de Windows
- camera.py        tracking.py              ├ gestures.py + segmentation.py  (señas y letras propias)
-                                           └ lsp_model.py (TCN en ONNX)     (sugerencias del corpus)
-storage.py · learning.py · packages.py · spelling.py · ui.py + sections.py (Tkinter)
+cámara → MediaPipe (21 puntos por mano) → engine.py ─► mensaje ─► voz de Windows
+ camera.py        tracking.py              ├ alphabet.py   alfabeto peruano (red pequeña, NumPy)
+                                           ├ gestures.py   señas y letras propias (pocos ejemplos)
+                                           └ lsp_model.py  sugerencias experimentales (apagado)
+practice.py (espacio, ritmo, guía) · drawing.py (manos dibujadas) · ui.py + sections.py (ventana)
 ```
 
 ## Desarrollo
@@ -55,15 +51,8 @@ storage.py · learning.py · packages.py · spelling.py · ui.py + sections.py (
 ```powershell
 .\.venv\Scripts\python.exe -m pytest tests
 ```
-
-Entrenamiento en la nube: [cloud/README.md](cloud/README.md). Contribuir:
-[CONTRIBUTING.md](CONTRIBUTING.md). Bibliotecas: [bibliotecas/README.md](bibliotecas/README.md).
+Reentrenar el alfabeto: `herramientas/entrenar_alfabeto.py`. Contribuir: [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Licencias
-- Código propio: [MIT](LICENSE) © 2026 Equipo SeñaViva AI.
-- Código ASL heredado: MIT de Nicolás Florentín (`senaviva/asl/LICENSE`).
-- Pesos y lámina del alfabeto ASL: **GPL-2.0**, con permiso de su autor
-  ([detalle](modelos/asl/LICENCIA.md)).
-- Modelo LSP: entrenado con corpus PUCP CC0 1.0.
-
-Más información: [docs/LICENCIAS.md](docs/LICENCIAS.md).
+Código propio [MIT](LICENSE). Alfabeto estadounidense opcional: pesos GPL-2.0
+([detalle](modelos/asl/LICENCIA.md)). Datos y atribuciones: [docs/LICENCIAS.md](docs/LICENCIAS.md).

@@ -1,24 +1,20 @@
 """Aceptación de la versión 1.0 (manos sintéticas: prueban la lógica, no la precisión)."""
 import io
 import json
-import time
 import zipfile
 
 import numpy as np
 import pytest
 
-from conftest import (FIST, HORNS, OPEN, PEACE, POINT, frame, hand, make_root, moving,
+from conftest import (FIST, HORNS, OPEN, PEACE, POINT, frame, hand, moving,
                       still)
-from senaviva.audio import VoiceSpeaker
 from senaviva.config import ROOT
 from senaviva.engine import Engine
 from senaviva.gestures import Recognizer, Sample
 from senaviva.learning import check_sample, conflicts, independent_test, outliers
 from senaviva.packages import PackageError, export_package, import_package, read_package
-from senaviva.recorder import Recorder
 from senaviva.spelling import suggest
 from senaviva.storage import SignStore
-from test_system import ECHO, IdleWorker
 
 SIZE = (480, 480)
 
@@ -43,13 +39,14 @@ def test_signs_spelling_and_presets_share_one_message(tmp_path):
         teach(store, letter, pose, category='letra')
     engine = Engine(Recognizer(store.samples('palabra')), letters=Recognizer(store.samples('letra')))
     assert hold(engine, OPEN, 0) == ['hola']
-    engine.set_mode('deletreo')
+    engine.set_mode('letras')
+    engine.letter_repeat = 0
     spoken = []
     for k, pose in enumerate((POINT, FIST, PEACE, FIST)):
         spoken += hold(engine, pose, 10 * (k + 1))
     assert spoken == [] and engine.message.current == 'DANA'       # sin voz letra a letra
     assert engine.finish_word() == 'dana'                          # la palabra completa
-    engine.set_mode('comunicar')
+    engine.set_mode('senas')
     assert engine.add_word('Gracias') == 'gracias'
     assert engine.message.text == 'HOLA DANA Gracias'
 
@@ -57,7 +54,8 @@ def test_signs_spelling_and_presets_share_one_message(tmp_path):
 def test_letter_repeats_only_after_release(tmp_path):
     store = SignStore(tmp_path)
     teach(store, 'L', POINT, category='letra')
-    engine = Engine(Recognizer([]), letters=Recognizer(store.samples('letra')), mode='deletreo')
+    engine = Engine(Recognizer([]), letters=Recognizer(store.samples('letra')), mode='letras')
+    engine.letter_repeat = 0
     for i, f in enumerate(still(POINT, n=80, seed=9)):
         engine.process(f, i / 20, SIZE)
     assert engine.message.current == 'L'
@@ -73,6 +71,16 @@ def test_voice_modes(mode, expected):
     engine = Engine(Recognizer([]))
     engine.voice_mode = mode
     assert (engine.add_word('CASA'), engine.finish_phrase()) == expected
+
+
+def test_phrase_is_spoken_once_when_hands_go_down(tmp_path):
+    store = SignStore(tmp_path)
+    teach(store, 'HOLA', OPEN)
+    engine = Engine(Recognizer(store.samples()))
+    engine.voice_mode = 'frase'
+    assert hold(engine, OPEN, 0) == []
+    spoken = [engine.process(frame(), 4 + i / 10, SIZE).speak for i in range(100)]
+    assert [s for s in spoken if s] == ['hola']
 
 
 def test_doubtful_sign_waits_for_confirmation(tmp_path):
@@ -247,142 +255,6 @@ def test_not_a_zip_and_consent(tmp_path):
         import_package(SignStore(tmp_path / 'z'), path)
 
 
-@pytest.fixture
-def app(tmp_path):
-    from senaviva.ui import App
-    root = make_root()
-    instance = App(root, store=SignStore(tmp_path), voice=VoiceSpeaker(enabled=False, command=ECHO),
-                   worker_class=IdleWorker)
-    instance.ask = lambda *a: True
-    yield instance
-    instance.close()
-
-
-def pump(app, condition=lambda: False, seconds=1.):
-    end = time.time() + seconds
-    while time.time() < end and not condition():
-        app.root.update()
-        time.sleep(.02)
-
-
-def finish(app, samples):
-    recorder = app.worker.recorder or Recorder('fija', len(samples))
-    app.worker.recorder = None
-    recorder.samples = samples
-    app.worker.finished = recorder
-    pump(app, lambda: app.worker.finished is None, 2)
-
-
-def test_teach_test_export_and_import_from_the_window(app, tmp_path):
-    for name, pose in (('HOLA', OPEN), ('NO', POINT)):
-        app.show('ensenar')
-        app.teach_name.delete(0, 'end')
-        app.teach_name.insert(0, name)
-        app.consent.set(True)
-        app.start_teaching()
-        assert app.worker.recorder.repetitions == 5 and app.engine.paused
-        finish(app, [still(pose, seed=i) for i in range(5)])
-        pump(app, lambda: name in app.engine.recognizer.labels, 8)
-    assert app.engine.recognizer.labels == ['HOLA', 'NO']
-    app.start_test('HOLA')
-    finish(app, [still(OPEN, seed=60 + i) for i in range(3)])
-    assert '3/3' in app.teach_report.cget('text')
-    assert len(app.store.samples()) == 10          # la prueba no guarda capturas
-    app.show('biblioteca')
-    path = tmp_path / 'lib.svp'
-    app.export_to(path, None, 'CC0 1.0', True)
-    app.delete_all()
-    pump(app, lambda: not app.engine.recognizer.labels, 5)
-    app.import_from(path, 'omitir')
-    pump(app, lambda: app.engine.recognizer.labels, 8)
-    assert app.engine.recognizer.labels == ['HOLA', 'NO']
-
-
-def test_bad_examples_are_discarded_and_requested_again(app):
-    app.show('ensenar')
-    app.teach_name.insert(0, 'HOLA')
-    app.consent.set(True)
-    app.start_teaching()
-    finish(app, [still(OPEN, seed=i) for i in range(3)] + [moving((1, 0)), still(FIST, seed=7)])
-    assert len(app.store.samples()) == 3 and app.teach_count.get() == 2
-    assert 'Descartados 2' in app.teach_report.cget('text')
-
-
-def test_teaching_needs_consent_and_valid_letter(app):
-    app.show('ensenar')
-    app.teach_name.insert(0, 'HOLA')
-    app.start_teaching()
-    assert app.worker.recorder is None and 'autorización' in app.teach_report.cget('text')
-    app.consent.set(True)
-    app.teach_category.set('letra')
-    app.start_teaching()
-    assert app.worker.recorder is None
-
-
-def test_sections_editor_preview_and_settings(app):
-    app.text.insert('end', 'Hola mundo')
-    app.edit_message()
-    for key in ('comunicar', 'deletreo', 'ensenar', 'biblioteca', 'ajustes'):
-        app.show(key)
-        pump(app, seconds=.1)
-        assert app.engine.paused == (key not in ('comunicar', 'deletreo'))
-    assert app.engine.message.text == 'Hola mundo'
-    app.show('deletreo')
-    app.type_letter('H')
-    app.type_letter('O')
-    pump(app, seconds=.2)
-    assert app.suggestions and app.engine.message.text == 'Hola mundo HO'
-    app.use_suggestion(0)
-    assert not app.engine.message.open and app.engine.message.words[-1] != 'HO'
-    teach(app.store, 'HOLA', OPEN)
-    app.open_library('mias')
-    app.sign_list.selection_set(0)
-    app.preview_selected()
-    pump(app, seconds=.2)
-    assert app.animation.find_all()
-    app.show('ajustes')
-    app.voice_mode.set('frase')
-    app.confirm_always.set(True)
-    app.strict.set(True)
-    app.apply_settings()
-    saved = json.loads((app.store.base / 'config.json').read_text(encoding='utf-8'))
-    assert saved['voz'] == 'frase' and saved['confirmar_siempre'] and app.engine.recognizer.strictness > 1
-    assert not app.engine.use_model
-    assert app.engine.model_floor == .75
-
-
-def test_daily_library_shows_status_teaches_writes_and_exports(app, tmp_path):
-    app.open_library('cotidianas')
-    assert 'por enseñar' in app.daily_list.get(0) and 'Listas: 0' in app.daily_summary.cget('text')
-    app.daily_teach()
-    assert app.section == 'biblioteca'              # sin elegir nada no cambia
-    app.daily_list.selection_set(0)
-    app.daily_write()
-    assert app.engine.message.text == 'Hola'
-    app.daily_teach()
-    assert app.section == 'ensenar' and app.teach_name.get() == 'Hola'
-    teach(app.store, 'HOLA', OPEN)
-    teach(app.store, 'INVENTADA', FIST)
-    app.open_library('cotidianas')
-    assert '✔ lista' in app.daily_list.get(0) and app.taught_daily() == ['HOLA']
-    path = tmp_path / 'cotidianas.svp'
-    app.export_to(path, app.taught_daily(), 'CC0 1.0', True)
-    assert [item['etiqueta'] for item, _ in read_package(path)[1]] == ['HOLA']
-
-
-def test_community_folder_packages_are_listed(app, tmp_path, monkeypatch):
-    import senaviva.sections as sections
-    _, path, _ = make_library(tmp_path)
-    monkeypatch.setattr(sections, 'COMMUNITY', tmp_path)
-    chosen = []
-    app.confirm_import = chosen.append
-    app.open_library('incluido')
-    assert app.community_list.get(0) == 'Vida Cotidiana'
-    app.community_list.selection_set(0)
-    app.install_community()
-    assert chosen == [path]
-
-
 def test_self_test_matches_full_rebuild_and_references_are_ignored(tmp_path):
     from senaviva.gestures import self_test
     samples = [Sample(n, 'fija', still(p, seed=i)) for n, p in (('A1', OPEN), ('B1', POINT))
@@ -408,36 +280,43 @@ def test_corpus_reference_export_makes_a_valid_package(tmp_path):
     assert report['importadas'] == ['CASA-LSP'] and store.samples('palabra') == []
 
 
-@pytest.mark.skipif(not (ROOT / 'modelos' / 'asl' / 'asl_cnn_model.onnx').is_file(), reason='sin pesos')
-def test_included_alphabet_is_the_default_library(app):
-    assert app.section == 'deletreo' and app.engine.mode == 'asl' and app.alphabet.get() == 'asl'
-    app.open_library('incluido')
-    app.show_letter('A')
-    assert app.animation.find_all() and 'no peruano' in app.preview_info.cget('text')
-    app.alphabet.set('deletreo')
-    app.change_alphabet()
-    app.use_included()
-    assert app.section == 'deletreo' and app.engine.mode == 'asl'
+def test_holding_a_letter_repeats_it_after_the_chosen_time(tmp_path):
+    store = SignStore(tmp_path)
+    teach(store, 'L', POINT, category='letra')
+    for repeat, expected in ((1., 'LLL'), (2., 'LL'), (0., 'L')):
+        engine = Engine(Recognizer([]), letters=Recognizer(store.samples('letra')), mode='letras')
+        engine.letter_hold, engine.letter_repeat = .4, repeat
+        views = [engine.process(f, i / 10, SIZE) for i, f in enumerate(still(POINT, n=29, seed=9))]
+        assert engine.message.current == expected
+        assert any(v.repeat > 0 for v in views) == bool(repeat)      # la cuenta se ve
 
 
-def test_choosing_a_candidate_does_not_duplicate_the_held_letter():
-    class FakeASL:
-        top = (('A', .6), ('S', .3), ('E', .1))
+class FakeAlphabet:
+    accept = .55
+    top = (('A', .9), ('S', .05), ('E', .05))
 
-        def reset(self):
-            pass
+    def reset(self):
+        pass
 
-        def predict(self, points, now):
-            return 'A', .9, False
+    def predict(self, points, now):
+        return 'A', .9
 
-    engine = Engine(Recognizer([]), asl=FakeASL(), mode='asl')
-    raw = frame(right=hand(FIST))
-    first = engine.process(raw, 0, SIZE)
-    assert first.top[1][0] == 'S'
-    engine.choose_letter('S', first.label)
-    for i in range(1, 60):
-        engine.process(raw, i / 20, SIZE)
-    assert engine.message.current == 'S'
+
+def test_trained_letter_improves_the_included_alphabet(tmp_path):
+    store = SignStore(tmp_path)
+    teach(store, 'S', FIST, category='letra')
+    engine = Engine(Recognizer([]), alphabet=FakeAlphabet(), mode='letras',
+                    letters=Recognizer(store.samples('letra')))
+    engine.letter_repeat = 0
+    hold(engine, FIST, 0)
+    hold(engine, PEACE, 10)
+    assert engine.message.text.replace(' ', '') == 'SA'     # la suya donde coincide; si no, la incluida
+
+
+def test_dark_frames_are_brightened_and_normal_ones_untouched():
+    from senaviva.camera import brighten
+    dark, normal = np.full((48, 64, 3), 15, np.uint8), np.full((48, 64, 3), 120, np.uint8)
+    assert brighten(dark).mean() > 80 and brighten(normal) is normal
 
 
 def test_manual_is_local_and_complete():

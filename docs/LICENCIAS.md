@@ -14,6 +14,16 @@
 
 Dependencias instaladas desde PyPI con las versiones de `requirements.txt`; no se redistribuyen.
 
+## Alfabeto peruano
+`modelos/alfabeto_lsp.npz` (MIT, como el código) se entrenó con puntos de las manos extraídos de:
+[Peruvian Sign Language Alphabet](https://www.kaggle.com/datasets/cristhianegoavil/peruvian-sign-language-alphabet)
+(Cristhian Egoavil, MIT), [ASL Dataset](https://www.kaggle.com/datasets/ayuraj/asl-dataset) (Ayush Thakur, CC0) y
+[ASL Alphabet Test](https://www.kaggle.com/datasets/danrasband/asl-alphabet-test) (Dan Rasband, CC0); de los dos
+últimos, solo posturas que coinciden con las peruanas o sirven para rechazar. No se redistribuyen fotos. Para el
+examen se usó además `cristhianegoavil/lenguaje-de-seas-peruano-technologies` (licencia sin indicar; no se
+entrena con él ni se distribuye). El alfabeto oficial es el del [Minedu](https://repositorio.minedu.gob.pe/handle/20.500.12799/5545)
+(CC BY-NC-ND: se enlaza, no se copia).
+
 ## Modelo del corpus
 `modelos/lsp/` se entrenó con PUCP-DGI156 (https://hdl.handle.net/20.500.12534/OJYYYS) y Aprendo
 en Casa (https://hdl.handle.net/20.500.12534/HDOAGH), ambos CC0 1.0. LSP-PUCP 305 (CC BY-NC 4.0)

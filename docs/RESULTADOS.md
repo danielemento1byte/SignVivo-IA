@@ -1,13 +1,31 @@
-# Resultados verificados (30-11-2026)
+# Resultados verificados
 
 Equipo: AMD Ryzen 7 5700U, 13,8 GB RAM, sin GPU dedicada, Windows 11, Python 3.11.9.
 Medido **con batería y con otros procesos usando ~55–80 % de la CPU**: son cifras conservadoras.
 
-## Pruebas automatizadas (versión 1.0, 01-12-2026): 96
-Cubren la lista de aceptación: reconocimiento y voz, deletreo y palabra completa, mezcla de
-métodos, confirmación y rechazo, enseñanza con control de calidad, ejemplos independientes,
-exportar/importar en perfil limpio, 13 paquetes maliciosos, calibración, guía y red bloqueada.
-**Usan manos sintéticas o un modelo ficticio (salvo la carga del modelo real): no miden precisión.**
+## Alfabeto peruano incluido (03-12-2026)
+Cuatro redes pequeñas sobre los 21 puntos de la mano (299 KB, 0,6 ms por lectura).
+
+| Prueba | Aciertos | Entre las 3 primeras |
+|---|---|---|
+| Persona ausente del entrenamiento, lugares reales (598 fotos, 20 letras) | **88,0 %** | 99,0 % |
+| 4 800 fotos peruanas aparte (24 letras) | 98,3 % | 100 % |
+
+- Cifras del modelo entrenado **sin** esa persona; el instalado la incluye, así que no puede volver a medirse con ella.
+- Las 20 letras de la primera prueba son las que coinciden en ASL y LSP (fotos ASL). Una sola persona.
+- Las 4 800 fotos pueden compartir manos con el entrenamiento: cifra optimista.
+- Peores letras con la persona nueva: N 7 % (leída como M), S 47 % (como N), G 70 % (como D).
+- **Deletreo simulado:** 48 palabras con esas fotos pasando por el detector y la aplicación completos, 0,9 s por
+  letra a 12 imágenes/s: 243 de 248 letras correctas y 43 de 48 palabras exactas. Las fotos cambian de golpe: no
+  incluye las transiciones naturales de la mano. Tras ver fallos de M/N se corrigió ese caso (antes: 120 de 124).
+- **Gesto de espacio** (mano abierta): reconocido el 93 % de las veces en 5 personas; 0,25 % de letras confundidas.
+- **Guía de dedos:** da por buena la postura en ~88 % de manos correctas y en ~5 % de letras distintas; la última
+  palabra la tiene la red, no esa medida.
+- J, Ñ y Z con movimiento: **sin medir** (no hay datos reales).
+
+## Pruebas automatizadas: 118
+Reconocimiento, deletreo, guía, asistente inicial, ventana, enseñanza, paquetes (13 ataques), voz, cámara y red
+bloqueada. **Usan manos sintéticas o modelos: no miden precisión con personas.**
 
 ## Modelo del corpus V2 (instalado, apagado por defecto)
 Colab, 29 videos; 7 videos apartados como prueba antes de elegir. Comparación de 5 variantes con
@@ -43,18 +61,24 @@ Causas probables (del análisis de las métricas y del código; la versión 2 la
 No se ha comprobado la alineación entre subtítulos y video; la versión 2 guarda un diagnóstico por
 video.
 
-## Versión 2 (preparada, sin resultados reales todavía)
-Entradas con ubicación relativa, flexión de dedos y relleno de huecos; comparación de MLP, TCN
-(con y sin ubicación, y preentrenada con todas las glosas) y GRU; vocabulario de 5, 8 o 10; videos
-de prueba apartados antes de elegir; prueba evaluada una vez, con intervalo del 95 %. Se instala
-solo con ≥ 65 % en validación y en prueba. El objetivo de 85 % es deseable y **probablemente no
-se alcance** con estos datos.
-
-## Modelo ASL
+## Modelo ASL (opcional, Menú → Ajustes)
 - Prueba de humo sobre las fotos de la lámina de referencia: el detector halló la mano en 6 de 26
   y las 6 letras coincidieron. Son miniaturas de la misma fuente: **no es una medida de precisión**.
 - No se evaluó con un conjunto independiente. No se reentrenó. Pesos intactos
   (SHA-256 `c3843cab…1172b`).
+
+## Demora al deletrear (02-12-2026)
+Reproduciendo 12 cambios entre dos posturas reales guardadas en el equipo (una persona):
+
+| Imágenes por segundo | Antes | Ahora |
+|---|---|---|
+| 10 (poca luz) | 1,00 s | 0,50 s |
+| 15 | 0,83 s | 0,47 s |
+| 30 | 0,67 s | 0,53 s |
+
+En 1–2 de 12 casos no se escribió (igual que antes). Mide demora, no acierto. La cámara integrada
+baja a 10 imágenes por segundo con poca luz; forzar la exposición oscurecía la imagen y no se aplicó.
+Aclarar imágenes muy oscuras recuperó la mano en 3 de 3 fotos de prueba (antes 1 de 3).
 
 ## Rendimiento (mediana)
 Versión 1.0 (01-12-2026): detector con 2 manos buscadas y 1 visible 101 ms (ECO 72), sin manos
@@ -84,11 +108,6 @@ detector de ~115 a ~57 ms. Detalle en `rendimiento.json` (esa corrida usa 2 mano
 La cámara entregó ~10 FPS con brillo 13/255 (habitación oscura o lente tapada): se espera más con
 buena luz, **sin comprobar**.
 
-## Pendiente de prueba física (nadie hizo señas ante la cámara)
-1. Detección de una y dos manos reales.
-2. Grabar 5–10 señas y autoevaluar.
-3. Aciertos, rechazos y falsas emisiones con otra persona.
-4. Letras ASL en vivo, incluidas J y Z.
-5. Que la frase de voz se escuche en la sala.
-6. FPS con buena iluminación y laptop enchufada.
-7. Calibrar umbrales (`senaviva/gestures.py`, `config.py`) con lo observado.
+## Pendiente con personas
+Deletreo en vivo con varias personas (incluidas J, Ñ y Z), revisión del alfabeto por personas usuarias de LSP y
+velocidad con buena luz. Con la cámara a oscuras (brillo 14/255) se obtienen 10 imágenes por segundo.
