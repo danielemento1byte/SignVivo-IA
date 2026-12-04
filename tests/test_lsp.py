@@ -58,8 +58,8 @@ def test_engine_unmirrors_for_right_handed_and_not_for_left_handed():
 
 def test_features_ignore_handedness_slot():
     left, right = hand(OPEN, at=(.3, .6)), hand(OPEN, at=(.7, .6))
-    assert np.allclose(clip_features(np.stack([frame(left, right)] * 10)),
-                       clip_features(np.stack([frame(right, left)] * 10)))
+    assert np.allclose(clip_features(np.stack([np.stack([left, right])] * 10)),
+                       clip_features(np.stack([np.stack([right, left])] * 10)))
 
 
 def with_model(model):
@@ -90,7 +90,7 @@ def test_model_never_writes_or_speaks_without_confirmation():
     views = run(engine, clip())
     assert model.calls == 1 and not any(v.speak or v.emitted for v in views)
     assert engine.message.text == '' and engine.pending.label == 'CASA'
-    assert engine.pending.source == 'modelo' and engine.hands_needed == 2
+    assert engine.pending.source == 'modelo'
     assert engine.accept_pending() == 'casa' and engine.message.text == 'CASA'
 
 

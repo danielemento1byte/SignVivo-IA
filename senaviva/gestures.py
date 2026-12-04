@@ -2,7 +2,7 @@
 
 Entrada: puntos [2,21,3] isotrópicos (x multiplicada por ancho/alto).
 Cada mano se centra en la muñeca y se divide por su tamaño, así el resultado no
-depende de la posición ni de la distancia. Con una sola mano se compara también
+depende de la posición ni de la distancia. Las posturas fijas se comparan con los ojos de la red de letras. Con una sola mano se compara también
 la imagen especular, por lo que sirve para diestros y zurdos.
 La distancia se expresa en "tamaños de palma" (promedio por punto).
 """
@@ -10,6 +10,9 @@ import copy
 from dataclasses import dataclass
 
 import numpy as np
+
+from .alphabet import embed
+from .practice import turned
 
 SEQ_LEN = 32
 Z_WEIGHT = .5
@@ -20,6 +23,7 @@ STATIC_LIMITS = (.20, .38)
 DYNAMIC_LIMITS = (.35, .70)
 MARGIN = 1.15           # la segunda clase debe estar al menos 15 % más lejos
 FRAMES_PER_SAMPLE = 12
+POSE_SCALE = .5
 
 
 def frame_vector(raw, mirror=False):
@@ -46,6 +50,22 @@ def frame_vector(raw, mirror=False):
         offset[2] = 0
         parts.append(offset)
     return len(hands), np.concatenate(parts).astype(np.float32), wrists[:, :2].mean(0), scale
+
+
+def _poses(n, shapes):
+    """Lo que la red ve en cada mano y cómo están colocadas, para varios instantes con `n` manos."""
+    shapes = np.stack(shapes)
+    k = len(shapes)
+    v = embed(shapes[:, :63 * n].reshape(k * n, 21, 3) / (1, 1, Z_WEIGHT)).reshape(k, -1) * POSE_SCALE / np.sqrt(n)
+    if n == 2:
+        v = np.concatenate([v, shapes[:, -3:] / np.sqrt(43)], axis=1)
+    return (v * np.sqrt(v.shape[1] / 3)).astype(np.float32)   # así _distances da la distancia entre vectores
+
+
+def pose_vector(raw, mirror=False):
+    """Seña fija: (n_manos, vector)."""
+    found = frame_vector(raw, mirror)
+    return (found[0], _poses(found[0], [found[1]])[0]) if found else None
 
 
 def _distances(query, bank):
@@ -151,6 +171,10 @@ class Recognizer:
                 descs = [d for d in map(sequence_descriptor, items) if d]
                 if len(descs) >= min_samples:
                     self.dynamic[label] = descs
+        # señas con movimiento o dos manos que muestran el dorso: entonces volver la palma no es descansar
+        self.turned = any(turned(s.frames).mean(axis=0).max() > .1 for s in samples
+                          if s.kind != 'fija' or np.isfinite(s.frames[:, :, 0, 0]).all(axis=1).mean() > .5)
+        self.backs = {s.label for s in samples if turned(s.frames).mean(axis=0).max() > .1}      # señas que muestran el dorso
         self.static_merged = {
             label: {n: np.concatenate([b[n] for b in banks if n in b])
                     for n in (1, 2) if any(n in b for b in banks)}
@@ -168,6 +192,15 @@ class Recognizer:
         return (any(2 in b for b in self.static_merged.values())
                 or any(d['n'] == 2 for items in self.dynamic.values() for d in items))
 
+    @property
+    def one_hand(self):
+        """¿Alguna seña activa usa una sola mano?"""
+        return any(not self.uses_two(x) for x in self.labels)
+
+    def uses_two(self, label):
+        """¿Esa seña se hace con las dos manos?"""
+        return 2 in self.static_merged.get(label, ()) or any(d['n'] == 2 for d in self.dynamic.get(label, ()))
+
     @staticmethod
     def _static_bank(frames):
         values = [v for v in map(frame_vector, frames) if v]
@@ -177,7 +210,7 @@ class Recognizer:
         n = 2 if counts.count(2) >= len(counts) * .5 else 1
         vectors = [v[1] for v in values if v[0] == n]
         keep = np.linspace(0, len(vectors) - 1, min(FRAMES_PER_SAMPLE, len(vectors))).round().astype(int)
-        return {n: np.stack([vectors[i] for i in keep])}
+        return {n: _poses(n, [vectors[i] for i in keep])}
 
     @staticmethod
     def _knn(distances, k=3):
@@ -208,12 +241,15 @@ class Recognizer:
                 values.append(min(rest))
         return self._limit(values, DYNAMIC_LIMITS)
 
-    def classify_frame(self, raw) -> Prediction:
-        variants = [v for v in (frame_vector(raw), frame_vector(raw, True)) if v]
+    def classify_frame(self, raw, only=None) -> Prediction:
+        """`only`: función que dice qué etiquetas cuentan."""
+        variants = [v for v in (pose_vector(raw), pose_vector(raw, True)) if v]
         if not variants:
             return NOTHING
         scores = {}
         for label, by_count in self.static_merged.items():
+            if only and not only(label):
+                continue
             found = [self._knn(_distances(v[1], by_count[v[0]])) for v in variants if v[0] in by_count]
             if found:
                 scores[label] = min(found)

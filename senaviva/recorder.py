@@ -18,8 +18,8 @@ def _visible(frames):
 class Recorder:
     """Pide `repetitions` ejemplos válidos. kind: 'fija' | 'movimiento' | 'calibrar'."""
 
-    def __init__(self, kind, repetitions=5):
-        self.kind = kind
+    def __init__(self, kind, repetitions=5, countdown=COUNTDOWN):
+        self.kind, self.countdown = kind, countdown
         self.repetitions = 1 if kind == 'calibrar' else repetitions
         self.samples = []
         self.message = ''
@@ -41,7 +41,7 @@ class Recorder:
         if self._start is None:
             self._restart(now)
         elapsed = now - self._start
-        countdown = NEXT_COUNTDOWN if self.samples and self.kind == 'fija' else COUNTDOWN
+        countdown = min(NEXT_COUNTDOWN, self.countdown) if self.samples and self.kind == 'fija' else self.countdown
         count = '' if self.kind == 'calibrar' else f'Ejemplo {len(self.samples) + 1}/{self.repetitions}. '
         if elapsed < countdown:
             what = ('Abre la mano frente a la cámara' if self.kind == 'calibrar'

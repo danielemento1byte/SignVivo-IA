@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from senaviva.practice import turned  # noqa: E402
 
 NONE = np.full((21, 3), np.nan, np.float32)
 
@@ -49,6 +50,9 @@ def hand(fingers=(1, 1, 1, 1, 1), at=(.5, .7), size=.12, noise=0., seed=0):
 
 
 def frame(left=None, right=None):
+    """`hand()` es una mano derecha: a la izquierda se refleja, salvo que ya venga reflejada."""
+    if left is not None and turned(np.stack([left, left]))[0]:
+        left = left * (-1, 1, 1) + (2 * left[0, 0], 0, 0)
     return np.stack([NONE if left is None else left, NONE if right is None else right])
 
 

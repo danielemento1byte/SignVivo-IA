@@ -4,12 +4,13 @@ Conjuntos de fotos que se usan (bájalos de Kaggle con su nombre y ponlos en una
   peruano.zip  cristhianegoavil/peruvian-sign-language-alphabet   licencia MIT     24 letras peruanas
   manos.zip    ayuraj/asl-dataset                                  CC0 1.0          5 manos distintas
   calle.zip    danrasband/asl-alphabet-test                        CC0 1.0          otra persona, lugares reales
+  lee.zip      sch3team/american-sign-language-letters             dominio público  fotos de David Lee en casas
+  doruk.zip    dorukdemirci/asl-alphabet-dataset                   Apache 2.0       otra persona
 
-Los dos últimos son del alfabeto estadounidense: solo se aprovechan las letras que se hacen igual en
-Perú, según la lámina oficial del Minedu (2015). «calle» se reserva como examen y solo después de medir
-se suma al modelo final.
+Todos menos el primero son del alfabeto estadounidense: solo se aprovechan las letras que se hacen igual en
+Perú, según la lámina oficial del Minedu (2015). El examen se hace con personas que nunca entran al modelo.
 
-Uso:  python herramientas/entrenar_alfabeto.py CARPETA
+Uso:  python herramientas/entrenar_alfabeto.py CARPETA --examen otras_personas.npz otro.npz
 """
 import argparse
 import csv
@@ -32,7 +33,9 @@ from senaviva.alphabet import FINGERS, NONE, PATH, hand_scale, letter_features, 
 # estadounidense -> peruano, solo posturas iguales; «2»=V, «3»=K abierta, «0»=O, «1»=D, «6»=W, «9»=F
 EQUAL = {c: c for c in 'ABCDEFGHIKLMNOQRSVWXY'} | {'2': 'V', '3': 'K', '0': 'O', '1': 'D', '6': 'W', '9': 'F'}
 NOT_LETTERS = {c: NONE for c in '4578'}
-TEST_LETTERS = 'ABCEFGHIKLMNOQRSVWXY'
+SAME = 'ABCDEFGHIKLMNOQRSVWXY'
+PATTERNS = {'manos': r'asl_dataset/([0-9a-z])/hand\d_[^/]+\.jpe?g$', 'calle': r'([A-Z])/[^/]+\.jpg$',
+            'lee': r'\w+/images/([A-Z])\d+_[^/]+\.jpg$', 'doruk': r'dataset/([A-Z])-samples/[^/]+\.jpg$'}
 
 
 # ---------------------------------------------------------------- fotos -> puntos
@@ -75,15 +78,11 @@ def load(folder, name):
             if name == 'peruano':
                 rows = csv.DictReader(io.StringIO(z.read('data/labels.csv').decode('utf-8')))
                 names = [('data/images/' + r['image'], r['label']) for r in rows]
-            elif name == 'manos':
-                names = [(m.group(0), m.group(1).upper()) for m in
-                         (re.match(r'asl_dataset/([0-9a-z])/hand\d_[^/]+\.jpe?g$', i.filename) for i in z.infolist())
-                         if m]
             else:
-                names = [(m.group(0), m.group(1)) for m in
-                         (re.match(r'([A-Z])/[^/]+\.jpg$', i.filename) for i in z.infolist()) if m]
+                names = [(m.group(0), m.group(1).upper()) for m in
+                         (re.match(PATTERNS[name], i.filename) for i in z.infolist()) if m]
         print(f'Extrayendo puntos de {archive.name} ({len(names)} fotos)…', flush=True)
-        points, labels, sides = extract(archive, names, (0, .25) if name == 'calle' else (.3, .7), 2 if name == 'calle' else 0)
+        points, labels, sides = extract(archive, names, (.3, .7) if name in ('peruano', 'manos') else (0, .25), 2 if name == 'calle' else 0)
         np.savez_compressed(cache, points=points, labels=labels, sides=sides)
     with np.load(cache, allow_pickle=False) as z:
         return z['points'], z['labels'], z['sides']
@@ -216,30 +215,29 @@ def guides(points, labels, sides):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('carpeta', type=Path)
-    ap.add_argument('--examen', type=Path, help='.npz opcional (points, labels) que nunca entra al modelo')
+    ap.add_argument('--examen', type=Path, nargs='*', default=[], help='.npz (points, labels) que nunca entran al modelo')
     args = ap.parse_args()
-    peru, hands, street = (load(args.carpeta, n) for n in ('peruano', 'manos', 'calle'))
+    peru = load(args.carpeta, 'peruano')
     labels = sorted(set(peru[1].tolist())) + [NONE]
-    index = {l: i for i, l in enumerate(labels)}
+    index, rng = {l: i for i, l in enumerate(labels)}, np.random.default_rng(0)
 
-    def equal(data, mapping):
-        keep = np.isin(data[1], list(mapping))
-        return data[0][keep], np.array([index[mapping[l]] for l in data[1][keep]])
+    def equal(name, mapping, most=10**6):
+        points, seen, _ = load(args.carpeta, name)
+        picks = [rng.permutation(np.flatnonzero(seen == l))[:most] for l in mapping]
+        return np.concatenate([points[p] for p in picks]), np.repeat([index[x] for x in mapping.values()], [len(p) for p in picks])
 
-    px, py = peru[0], np.array([index[l] for l in peru[1]])
-    hx, hy = equal(hands, EQUAL | NOT_LETTERS)
-    sx, sy = equal(street, {c: c for c in TEST_LETTERS})
-    print(f'Entrenamiento: {len(px)} peruanas + {len(hx)} de otras 5 manos', flush=True)
-    report = {}
-    models = [train(np.concatenate([px, hx]), np.concatenate([py, hy]), len(labels), seed=s) for s in range(3)]
-    report['persona_nueva_lugares_reales'] = summary(probability(models, sx), sy, labels, 'Persona nueva, lugares reales')
-    if args.examen:
-        with np.load(args.examen, allow_pickle=False) as z:
-            ex, el = z['points'], np.array([index[l] for l in z['labels']])
-        report['examen_peruano_4800_fotos'] = summary(probability(models, ex), el, labels, 'Examen de fotos peruanas')
-    print('Modelo final (incluye también a la persona del examen «calle»)…', flush=True)
-    x, y = np.concatenate([px, hx, sx]), np.concatenate([py, hy, sy])
+    same = {c: c for c in SAME}
+    varied = [equal('calle', same), equal('lee', same)] * 2        # manos y lugares variados pesan el doble
+    parts = [(peru[0], np.array([index[l] for l in peru[1]])), equal('manos', EQUAL | NOT_LETTERS), equal('doruk', same, 30), *varied]
+    x, y = (np.concatenate(p) for p in zip(*parts))
+    print(f'Entrenamiento: {len(y)} fotos', flush=True)
     final = [train(x, y, len(labels), seed=10 + s) for s in range(4)]
+    report = {}
+    for path in args.examen:
+        with np.load(path, allow_pickle=False) as z:
+            keep = np.isin(z['labels'], labels)
+            exam = z['points'][keep], np.array([index[l] for l in z['labels'][keep]])
+        report[path.stem] = summary(probability(final, exam[0]), exam[1], labels, path.stem)
     names, pictures = guides(*peru)
     blocks = {f'w{i}': np.stack([m[2].w[i] for m in final]).astype(np.float16) for i in range(3)}
     blocks |= {f'b{i}': np.stack([m[2].b[i] for m in final]).astype(np.float16) for i in range(3)}
@@ -247,9 +245,7 @@ def main():
     np.savez_compressed(PATH, labels=np.array(labels), mean=np.stack([m[0] for m in final]).astype(np.float32),
                         std=np.stack([m[1] for m in final]).astype(np.float32), guide_labels=names, guides=pictures,
                         **blocks)
-    report |= {'letras': labels[:-1], 'tamaño_kb': round(PATH.stat().st_size / 1024),
-               'nota': 'Las cifras son del modelo entrenado SIN la persona «calle»; el final la incluye. '
-                       'El examen peruano puede compartir manos con el entrenamiento.'}
+    report |= {'letras': labels[:-1], 'tamaño_kb': round(PATH.stat().st_size / 1024)}
     (PATH.with_suffix('.json')).write_text(json.dumps(report, ensure_ascii=False, indent=1), encoding='utf-8')
     print(PATH, report['tamaño_kb'], 'KB')
 

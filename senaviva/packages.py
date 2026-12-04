@@ -16,7 +16,8 @@ import numpy as np
 
 from . import __version__
 from .gestures import self_test
-from .storage import CATEGORIES, KINDS, MAX_FRAMES, ORIGINS, clean_label
+from .practice import is_key
+from .storage import CATEGORIES, KINDS, MAX_FRAMES, ORIGINS, clean_label, read_json, write_json
 
 FORMAT = 'senaviva-package'
 FORMAT_VERSION = 1
@@ -194,7 +195,7 @@ def read_package(path):
                         or item['categoria'] not in CATEGORIES or item['origen'] not in ORIGINS
                         or not isinstance(files, list) or not 1 <= len(files) <= MAX_SAMPLES):
                     raise PackageError('Una ficha de seña es inválida.')
-                if item['categoria'] == 'letra' and (len(label) != 1 or not label.isalpha()):
+                if item['categoria'] == 'letra' and not is_key(label):
                     raise PackageError('Una letra del paquete es inválida.')
                 if any(f not in names or f in used for f in files):
                     raise PackageError('Una seña referencia ejemplos inexistentes o repetidos.')
@@ -206,6 +207,39 @@ def read_package(path):
         except (KeyError, TypeError, ValueError, UnicodeDecodeError, RecursionError) as exc:
             raise PackageError('El manifiesto está incompleto o mal formado.') from exc
     return m, signs
+
+
+INCLUDED = 2            # versión de las bibliotecas incluidas
+
+
+def package_id(path):
+    """Identificador de un paquete, o None si no se puede leer. Importarlo lo valida por completo."""
+    try:
+        with zipfile.ZipFile(path) as z:
+            if z.getinfo('manifest.json').file_size <= MAX_MANIFEST:
+                return str(json.loads(z.read('manifest.json'))['id'])
+    except (OSError, KeyError, TypeError, ValueError, zipfile.BadZipFile):
+        pass
+    return None
+
+
+def add_included(store, folder):
+    """Añade una sola vez las bibliotecas incluidas; si la persona las borra, no vuelven.
+
+    Comparten posturas, así que solo queda activa la primera.
+    """
+    path = store.base / 'config.json'
+    settings = read_json(path, {})
+    if settings.get('incluidas') == INCLUDED:
+        return
+    packages = sorted(Path(folder).glob('*.svp'))
+    names = {p.stem.replace('_', ' ') for p in packages}
+    for ident, info in store.libraries().items():          # versión anterior de las mismas
+        if info.get('nombre') in names:
+            store.delete_library(ident)
+    for package in packages:
+        import_package(store, package, 'omitir', consent=True)
+    write_json(path, {**settings, 'incluidas': INCLUDED, 'apagadas': [package_id(p) for p in packages[1:]]})
 
 
 def duplicates(store, signs):

@@ -9,8 +9,8 @@ import pytest
 from conftest import (FIST, HORNS, OPEN, PEACE, POINT, frame, hand, moving,
                       still)
 from senaviva.config import ROOT
-from senaviva.engine import Engine
-from senaviva.gestures import Recognizer, Sample
+from senaviva.engine import Engine, View
+from senaviva.gestures import Prediction, Recognizer, Sample
 from senaviva.learning import check_sample, conflicts, independent_test, outliers
 from senaviva.packages import PackageError, export_package, import_package, read_package
 from senaviva.spelling import suggest
@@ -65,7 +65,7 @@ def test_letter_repeats_only_after_release(tmp_path):
     assert engine.message.current == 'LL'
 
 
-@pytest.mark.parametrize('mode,expected', [('palabra', ('casa', None)), ('frase', (None, 'casa')),
+@pytest.mark.parametrize('mode,expected', [('todo', ('casa', None)), ('palabra', ('casa', None)), ('frase', (None, 'casa')),
                                            ('manual', (None, None))])
 def test_voice_modes(mode, expected):
     engine = Engine(Recognizer([]))
@@ -78,18 +78,29 @@ def test_phrase_is_spoken_once_when_hands_go_down(tmp_path):
     teach(store, 'HOLA', OPEN)
     engine = Engine(Recognizer(store.samples()))
     engine.voice_mode = 'frase'
-    assert hold(engine, OPEN, 0) == []
-    spoken = [engine.process(frame(), 4 + i / 10, SIZE).speak for i in range(100)]
+    for i, f in enumerate(still(OPEN, n=40, seed=50)):
+        engine.process(f, i / 20, SIZE)
+    spoken = [engine.process(frame(), 2 + i / 10, SIZE).speak for i in range(100)]
     assert [s for s in spoken if s] == ['hola']
 
 
-def test_doubtful_sign_waits_for_confirmation(tmp_path):
+def test_doubtful_sign_is_held_longer_and_only_movements_ask(tmp_path):
+    from test_practice import up
     store = SignStore(tmp_path)
     teach(store, 'HOLA', OPEN)
     engine = Engine(Recognizer(store.samples()))
-    engine.confirm_always = True
-    assert hold(engine, OPEN, 0) == [] and engine.message.text == ''
-    assert engine.pending.label == 'HOLA' and engine.accept_pending() == 'hola'
+    engine.recognizer.classify_frame = lambda *a: Prediction('HOLA', .52, .3, 'HOLA')
+    frames = still(OPEN, n=40, seed=50)
+    when = next(i / 20 for i, f in enumerate(frames) if engine.process(f, i / 20, SIZE).emitted)
+    assert 1.9 * engine.hold < when < 2.4 * engine.hold and engine.pending is None
+    engine.recognizer.classify_frame = lambda *a: Prediction(None, 0., 9.)
+    engine._offer(View(), 'CASA', 'propia', .52, 5.)                      # un movimiento no se puede sostener
+    assert engine.pending.label == 'CASA' and engine.message.text == 'HOLA'
+    said = [engine.process(frame(right=up()), 5 + i / 20, SIZE).speak for i in range(20)]
+    assert 'casa' in said and engine.message.text == 'HOLA CASA'          # pulgar arriba: sí
+    engine.ask = False
+    engine._offer(View(), 'SOL', 'propia', .52, 9.)
+    assert engine.pending is None and engine.message.text == 'HOLA CASA SOL'
 
 
 def test_unknown_gestures_never_reach_the_message(tmp_path):
@@ -324,3 +335,21 @@ def test_manual_is_local_and_complete():
     assert 'http-equiv' not in text and '<script' not in text and 'src="http' not in text
     for topic in ('Calibraci', 'Deletreo', 'Enseñar', 'Importar', 'Límites'):
         assert topic in text
+
+
+def test_included_signs_are_added_once_and_keep_the_persons_own(tmp_path):
+    from senaviva.drawing import PhotoGuide
+    from senaviva.packages import add_included
+    from senaviva.practice import EXHIBIT, HOW
+    from senaviva.storage import read_json
+    store = SignStore(tmp_path)
+    for i in range(3):
+        store.add('Gracias', 'fija', still(FIST, seed=i), consent=True)
+    add_included(store, ROOT / 'bibliotecas')
+    assert {s.label for s in store.samples()} == set(EXHIBIT)
+    assert sum(s.label == 'GRACIAS' for s in store.samples()) == 3           # la suya no se toca
+    assert set(EXHIBIT.values()) <= set(HOW) & set(PhotoGuide().tiles)
+    assert len(Recognizer(store.samples()).labels) == len(EXHIBIT)
+    store.delete_sign('NO')
+    add_included(store, ROOT / 'bibliotecas')
+    assert 'NO' not in {s.label for s in store.samples()} and read_json(tmp_path / 'config.json', {})['incluidas']

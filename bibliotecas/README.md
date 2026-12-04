@@ -1,10 +1,11 @@
 # Bibliotecas comunitarias
 
-Todavía no hay paquetes publicados. Para añadir uno, sigue [CONTRIBUTING.md](../CONTRIBUTING.md).
+Para añadir un paquete, sigue [CONTRIBUTING.md](../CONTRIBUTING.md).
 
 | Archivo | Señas | Estado | Licencia |
 |---|---|---|---|
-| (ninguno) | | | |
+| `Para_exponer.svp` | 10 gestos sencillos para presentar un proyecto (se añaden solos la primera vez) | personalizada, no es LSP | CC0 1.0 |
+| `Vida_diaria.svp` | Las mismas posturas con palabras cotidianas (viene apagada) | personalizada, no es LSP | CC0 1.0 |
 
 ## Formato `.svp` (versión 1)
 ZIP con `manifest.json` y `samples/00000.npy…` (float32 `[cuadros, 2, 21, 3]`, sin pickle).

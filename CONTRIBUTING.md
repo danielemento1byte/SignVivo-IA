@@ -7,7 +7,7 @@
 3. **Exportar:** *Biblioteca → Mis señas → Exportar*, elige licencia. Exige consentimiento de quien grabó.
 4. **Compartir:** abre un *pull request* que añada el `.svp` a `bibliotecas/` con una entrada en su
    README (nombre, señas, estado, licencia, quién revisó —solo si desea figurar—).
-5. **Importar:** *Biblioteca → Paquetes* y después *Probar* cada seña.
+5. **Importar:** *Mis señas → Bibliotecas* y después *Probar* cada seña.
 6. **Corregir:** abre una incidencia indicando paquete, seña y motivo.
 
 ## Estados

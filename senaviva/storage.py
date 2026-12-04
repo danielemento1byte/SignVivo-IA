@@ -1,6 +1,7 @@
 """Vocabulario local: puntos de manos en .npz sin pickle y fichas en JSON. Nunca vídeo."""
 from datetime import datetime, timezone
 import json
+import time
 from pathlib import Path
 from uuid import uuid4
 import shutil
@@ -9,6 +10,7 @@ import numpy as np
 
 from .config import DATA
 from .gestures import Sample
+from .practice import is_key
 
 KINDS = ('fija', 'movimiento')
 # 'referencia' solo se muestra en la guía; nunca participa en el reconocimiento
@@ -44,10 +46,23 @@ def write_json(path, value):
     temp.replace(path)
 
 
+def _remove(path):
+    """Borra un archivo; si otro proceso lo está leyendo (antivirus, la propia app), espera un momento."""
+    for attempt in range(20):
+        try:
+            path.unlink(missing_ok=True)
+            return
+        except PermissionError:
+            if attempt == 19:
+                raise
+            time.sleep(.05)
+
+
 class SignStore:
     def __init__(self, base: Path = DATA):
         self.base = Path(base)
         self.folder = self.base / 'muestras'
+        self._read = {}           # nombre de archivo -> (Sample, biblioteca): los ejemplos no cambian
 
     # ---------- ejemplos ----------
     def add(self, label, kind, frames, consent=False, library='') -> Path:
@@ -74,21 +89,27 @@ class SignStore:
     def entries(self):
         """(ruta, Sample, id de biblioteca) de cada ejemplo legible."""
         for path in sorted(self.folder.glob('*.npz')):
-            try:
-                with np.load(path, allow_pickle=False) as z:
-                    sample = Sample(clean_label(str(z['label'])), str(z['kind']),
-                                    z['frames'].astype(np.float32))
-                    library = str(z['library']) if 'library' in z.files else ''
-                if (sample.kind in KINDS and sample.frames.ndim == 4
-                        and sample.frames.shape[1:] == (2, 21, 3)):
-                    yield path, sample, library
-            except Exception as exc:   # archivo dañado: se omite y se avisa
-                print(f'Aviso: muestra ilegible {path.name} ({type(exc).__name__})')
+            if path.name not in self._read:
+                try:
+                    with np.load(path, allow_pickle=False) as z:
+                        sample = Sample(clean_label(str(z['label'])), str(z['kind']),
+                                        z['frames'].astype(np.float32))
+                        library = str(z['library']) if 'library' in z.files else ''
+                except Exception as exc:   # archivo dañado: se omite y se avisa
+                    print(f'Aviso: muestra ilegible {path.name} ({type(exc).__name__})')
+                    continue
+                if (sample.kind not in KINDS or sample.frames.ndim != 4
+                        or sample.frames.shape[1:] != (2, 21, 3)):
+                    continue
+                self._read[path.name] = sample, library
+            yield path, *self._read[path.name]
 
-    def samples(self, category=None):
+    def samples(self, category=None, skip=()):
+        """`skip`: bibliotecas que no se quieren usar."""
         meta = self._meta()
-        return [s for _, s, _ in self.entries()
-                if category is None or meta.get(s.label, {}).get('categoria', 'palabra') == category]
+        return [s for _, s, library in self.entries()
+                if library not in skip
+                and (category is None or meta.get(s.label, {}).get('categoria', 'palabra') == category)]
 
     def summary(self):
         """{(glosa, tipo): cantidad}"""
@@ -112,8 +133,8 @@ class SignStore:
         if category not in CATEGORIES or origin not in ORIGINS:
             raise ValueError('Categoría u origen inválido.')
         label = clean_label(label)
-        if category == 'letra' and (len(label) != 1 or not label.isalpha()):
-            raise ValueError('Una letra se nombra con un solo carácter (A–Z o Ñ).')
+        if category == 'letra' and not is_key(label):
+            raise ValueError('Una letra o número se nombra con un solo carácter.')
         data = self._meta()
         data[label] = {'categoria': category, 'origen': origin}
         write_json(self.base / 'senas.json', data)
@@ -122,7 +143,7 @@ class SignStore:
         label = clean_label(label)
         paths = [p for p, s, _ in self.entries() if s.label == label]
         for p in paths:
-            p.unlink()
+            _remove(p)
         data = self._meta()
         if data.pop(label, None) is not None:
             write_json(self.base / 'senas.json', data)
@@ -140,7 +161,7 @@ class SignStore:
         for path, s, library in entries:
             if s.label == old:
                 self.add(new, s.kind, s.frames, True, library)
-                path.unlink()
+                _remove(path)
         data = self._meta()
         data.pop(old, None)
         write_json(self.base / 'senas.json', data)
@@ -159,7 +180,7 @@ class SignStore:
         entries = list(self.entries())
         paths = [p for p, _, library in entries if library == ident]
         for p in paths:
-            p.unlink()
+            _remove(p)
         data = self.libraries()
         data.pop(ident, None)
         write_json(self.base / 'bibliotecas.json', data)

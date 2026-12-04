@@ -99,7 +99,8 @@ def test_old_configuration_gets_the_peruvian_alphabet(tmp_path):
 
 def test_frame_warnings_letter_guide_and_space_mark(app):
     app.worker.snapshot = Snapshot(1, np.zeros((480, 640, 3), np.uint8),
-                                   View(label='L', progress=.5, hands=1, status='Mantén la letra'),
+                                   View(label='L', progress=.5, hands=1, status='Mantén la letra',
+                                        reads=(('', 0.), ('L', .5))),
                                    raw=frame(right=hand()), fps=20, dark=True)
     app._locked(app.engine.message.add_letter, 'L')
     pump(app, seconds=.2)
@@ -165,7 +166,7 @@ def test_teach_test_export_and_import(app, tmp_path):
     app.import_from(path, 'omitir')
     pump(app, lambda: app.engine.recognizer.labels, 8)
     assert app.engine.recognizer.labels == ['HOLA', 'NO']
-    app.change_mode('senas')
+    app.pick_hand(0)
     app.active_list.selection_set(0)
     app.preview_active()
     assert app.hand.find_all() and app.guide_title.cget('text') == 'HOLA'
@@ -193,7 +194,7 @@ def test_cancelled_recording_saves_nothing(app):
 def test_training_a_letter_from_the_guide(app):
     app.pick_letter('S')
     assert app.engine.target == 'S'
-    app.train_letter(app.engine.target)
+    app.teach_current()
     assert app.worker.recorder.repetitions == 5
     finish(app, [still(FIST, seed=i) for i in range(5)])
     pump(app, lambda: app.engine.letters.labels == ['S'], 8)
@@ -207,6 +208,7 @@ def test_panels_settings_and_alphabets(app):
         assert app.engine.paused == (key != 'inicio')
     app.show('ajustes')
     app.voice_mode.set('frase')
+    app.change_voice()
     app.strict.set(True)
     app.apply_settings()
     app.times['letter_repeat'].set(2.5)
@@ -220,31 +222,64 @@ def test_panels_settings_and_alphabets(app):
     assert app.section == 'inicio'
 
 
-def test_library_daily_words_and_packages(app, tmp_path, monkeypatch):
+def test_libraries_are_switched_exported_and_imported(app, tmp_path, monkeypatch):
     import senaviva.sections as sections
-    app.open_library('cotidianas')
-    assert 'por enseñar' in app.daily_list.get(0)
-    app.daily_list.selection_set(0)
-    app.daily_write()
-    assert app.engine.message.text == 'Hola'
-    app.daily_teach()
-    assert app.section == 'ensenar' and app.teach_name.get() == 'Hola'
-    teach(app.store, 'HOLA', OPEN)
-    app.open_library('cotidianas')
-    assert '✔ lista' in app.daily_list.get(0)
-    path = tmp_path / 'todo.svp'
-    app.export_to(path, None, 'CC0 1.0', True)
-    assert [item['etiqueta'] for item, _ in read_package(path)[1]] == ['HOLA']
-    path.unlink()
-    _, path, _ = make_library(tmp_path)
     monkeypatch.setattr(sections, 'COMMUNITY', tmp_path)
+    monkeypatch.setattr(sections, 'SHARED', tmp_path / 'vacia')
+    teach(app.store, 'HOLA', OPEN)
+    _, path, _ = make_library(tmp_path)
+    known = {item['etiqueta'] for item, _ in read_package(path)[1]}
+    app.import_from(path, 'omitir')
+    pump(app, lambda: set(app.engine.recognizer.labels) == known | {'HOLA'}, 8)
+    ident = next(iter(app.store.libraries()))
+    app.use_library(ident, False)
+    pump(app, lambda: app.engine.recognizer.labels == ['HOLA'], 8)
+    assert app.engine.recognizer.labels == ['HOLA'] and saved(app)['apagadas'] == [ident]
+    app.use_library('', False)
+    pump(app, lambda: not app.engine.recognizer.labels, 8)
+    app.use_library(ident, True)
+    pump(app, lambda: set(app.engine.recognizer.labels) >= known - {'HOLA'}, 8)
+    assert saved(app)['apagadas'] == ['']
+    out = tmp_path / 'mia.svp'
+    app.export_to(out, ['HOLA'], 'CC0 1.0', True)
+    assert [item['etiqueta'] for item, _ in read_package(out)[1]] == ['HOLA']
+    app.delete_library(ident, 'prueba')
     chosen = []
     app.confirm_import = chosen.append
-    app.open_library('paquetes')
-    assert app.community_list.get(0) == 'Vida Cotidiana'
-    app.community_list.selection_set(0)
-    app.install_community()
-    assert chosen == [path]
+    app.open_library('bibliotecas')
+    adds = [w for row in app.library_rows.winfo_children() for w in row.winfo_children()
+            if w.winfo_class() == 'Button' and 'Añadir' in w.cget('text')]
+    assert len(adds) == 2
+    adds[0].invoke()
+    assert chosen and chosen[0].suffix == '.svp'
+
+
+def test_two_panels_or_one(app):
+    teach(app.store, 'HOLA', OPEN)
+    app.rebuild()
+    pump(app, lambda: 'HOLA' in app.engine.recognizer.labels, 8)
+    app._render_guide(View(reads=(('HOLA', .5), ('A', .2))))
+    assert [t.cget('text') for t in app.titles] == ['HOLA', 'A'] and all(v.find_all() for v in app.views)
+    app.toggle_double()
+    assert [bool(p.winfo_manager()) for p in app.panes] == [False, True] and saved(app)['dos_paneles'] is False
+    assert app.engine.roles == ('senas', 'letras')               # las dos manos se siguen leyendo
+    app.toggle_double()
+    assert all(p.winfo_manager() for p in app.panes)
+
+
+def test_waits_can_be_typed_beyond_the_bar(app):
+    app.delay.set('2.5')
+    app.apply_delay()
+    assert app.engine.letter_hold == 2.5 and saved(app)['letter_hold'] == 2.5 and app.speed.get() == 1
+    app.apply_speed()
+    assert app.engine.letter_hold == 2.5
+    tk_text = super(type(app.delay), app.delay)
+    tk_text.set('0,7')
+    app.apply_delay()
+    assert app.engine.letter_hold == .7
+    tk_text.set('abc')
+    app.apply_delay()
+    assert app.engine.letter_hold == .7
 
 
 def test_copy_and_presentation(app):
@@ -256,3 +291,82 @@ def test_copy_and_presentation(app):
     assert app.left.pack_slaves() == [app.text, app.stage]
     app.escape()
     assert not app.presenting and [str(w) for w in app.left.pack_slaves()] == before
+
+
+def pair(pose, seed):
+    rng = np.random.default_rng(seed)
+    both = frame(hand(pose, at=(.3, .7)), hand(pose, at=(.7, .7)))
+    return np.stack([both + rng.normal(0, .002, both.shape).astype(np.float32) for _ in range(12)])
+
+
+def test_own_sign_is_redone_with_two_hands_adapted_and_deleted(app):
+    teach(app.store, 'HOLA', OPEN)
+    app.rebuild()
+    pump(app, lambda: 'HOLA' in app.engine.recognizer.labels, 8)
+    app.pick_hand(0)
+    assert app.active_list.get(0).strip() == 'HOLA'
+    app.active_list.selection_set(0)
+    app.teach_current()
+    finish(app, [pair(FIST, i) for i in range(5)])               # otra forma y con dos manos: reemplaza
+    pump(app, lambda: app.engine.recognizer.two_hands, 8)
+    assert len(app.store.samples()) == 5 and '2 manos' in app.active_list.get(0)
+    app.active_list.selection_set(0)
+    app.teach_current()
+    finish(app, [pair(OPEN, i) for i in range(5)])               # misma cantidad de manos: se suma su forma
+    pump(app, lambda: app.job is None, 8)
+    assert len(app.store.samples()) == 10
+    app.active_list.selection_set(0)
+    app.forget_current()
+    pump(app, lambda: not app.engine.recognizer.labels, 8)
+    assert app.store.samples() == [] and app.active_list.size() == 0
+
+
+def test_waiting_times_are_saved_used_and_reset(app):
+    app.show('tiempos')
+    for name, value in (('space_hold', 1.2), ('question', 20), ('countdown', 4)):
+        app.times[name].set(value)
+    app.apply_times()
+    assert saved(app)['space_hold'] == 1.2 and saved(app)['question'] == 20 and app.engine.countdown == 4
+    app.pick_letter('S')
+    app.teach_current()
+    assert app.worker.recorder.countdown == 4
+    app.escape()
+    app.normal_times()
+    assert saved(app)['countdown'] == 2.5 and app.times['countdown'].get() == '2.5'
+
+
+def test_each_hand_has_its_own_role_table_and_gestures(app):
+    from senaviva.practice import ERASE, REST
+    teach(app.store, 'HOLA', OPEN)
+    app.rebuild()
+    pump(app, lambda: 'HOLA' in app.engine.recognizer.labels, 8)
+    assert [b.cget('text') for b in app.hand_buttons] == ['Izquierda: mis señas', 'Derecha: letras']
+    assert app.letters_box.winfo_manager() and app.orders_box.winfo_manager()
+    app.pick_hand(0)
+    assert app.signs_box.winfo_manager() and not app.letters_box.winfo_manager()
+    app.set_role('numeros')
+    assert app.engine.roles == ('numeros', 'letras') and saved(app)['manos'] == ['numeros', 'letras']
+    assert app.digits_box.winfo_manager()
+    app.swap_hands()
+    assert app.engine.roles == ('letras', 'numeros') and app.panel == 1
+    for name in ('7', ERASE, REST):
+        app.pick_letter(name)
+        app._render_guide(View())
+        assert app.guide_title.cget('text') and app.hand.find_all() and app._current() == name
+    app.teach_current()                                          # también se puede enseñar el descanso propio
+    finish(app, [still(FIST, seed=i) for i in range(5)])
+    pump(app, lambda: REST in app.engine.letters.labels, 8)
+    assert app.store.meta(REST)['categoria'] == 'letra' and app.engine.recognizer.labels == ['HOLA']
+
+
+def test_a_resting_hand_is_not_part_of_the_recorded_sign(app):
+    from test_practice import rest
+    app.new_sign('CASA')
+    app.consent.set(True)
+    app.start_teaching()
+    samples = [still(FIST, seed=i, at=(.7, .6)) for i in range(5)]
+    for s in samples:
+        s[:, 0] = rest(at=(.25, .4))
+    finish(app, samples)
+    pump(app, lambda: 'CASA' in app.engine.recognizer.labels, 8)
+    assert not app.engine.recognizer.two_hands

@@ -193,3 +193,27 @@ def test_asl_on_reference_photos_smoke():
     print(f'LAMINA ASL: detectadas {detected}/26, correctas {correct}/{detected}')
     detector.close()
     assert detected >= 3 and correct >= detected * .6
+
+
+@pytest.mark.parametrize('mode,expected', [('todo', [('L', True)]), ('palabra', [])])
+def test_each_letter_is_said_when_it_is_written(mode, expected):
+    from test_practice import POINT, Alphabet
+    said = []
+
+    class Voice:
+        def say(self, text, letter=False):
+            said.append((text, letter))
+
+    class Pointing(FakeTracker):
+        def process(self, image):
+            return frame(right=hand(POINT))
+
+    FakeCapture.opened = 1
+    engine = Engine(Recognizer([]), alphabet=Alphabet(), mode='letras')
+    engine.voice_mode, engine.letter_repeat = mode, 0
+    worker = CameraWorker(engine, Voice(), opener=lambda _: FakeCapture(), tracker=Pointing)
+    worker.start()
+    assert wait_for(lambda: engine.message.text == 'L', 10)
+    time.sleep(.2)
+    worker.stop()
+    assert said == expected

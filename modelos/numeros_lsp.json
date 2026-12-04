@@ -1,0 +1,27 @@
+{
+ "personas_nuevas": {
+  "fotos": 700,
+  "letras": 10,
+  "acierto": 0.983,
+  "entre_las_3": 0.986,
+  "por_letra": {
+   "0": 0.97,
+   "1": 1.0,
+   "2": 1.0,
+   "3": 1.0,
+   "4": 0.93,
+   "5": 0.93,
+   "6": 1.0,
+   "7": 1.0,
+   "8": 1.0,
+   "9": 1.0
+  },
+  "confusiones": {
+   "4→5": 5,
+   "5→4": 5,
+   "0→_": 2
+  }
+ },
+ "letras_tomadas_por_numero": 0.129,
+ "nota": "El modelo final incluye también las 5 manos del examen."
+}

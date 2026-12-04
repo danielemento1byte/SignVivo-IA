@@ -3,7 +3,11 @@
 MediaPipe interpreta la lateralidad suponiendo imágenes reflejadas (tipo selfie); la aplicación
 refleja la imagen ANTES de procesarla para respetarlo.
 """
+import time
+
 import numpy as np
+
+LOOK_AGAIN = .35      # segundos entre búsquedas de la segunda mano
 
 
 def unpack_hands(result) -> np.ndarray:
@@ -33,18 +37,23 @@ def unpack_hands(result) -> np.ndarray:
 
 
 class HandsTracker:
-    def __init__(self, model_complexity=1, detect_width=0, max_hands=2, detection=.55):
-        self.settings = {'model_complexity': model_complexity, 'max_num_hands': max_hands,
-                         'min_detection_confidence': detection, 'min_tracking_confidence': .5}
+    """Buscar dos manos casi no cuesta más que una: la segunda se busca a ratos, salvo con `thorough`."""
+
+    def __init__(self, model_complexity=1, detect_width=0, detection=.3):
+        self.settings = {'model_complexity': model_complexity, 'min_detection_confidence': detection,
+                         'min_tracking_confidence': .5}
+        self.thorough = False                     # al grabar una seña se ven siempre las dos manos
         self.detect_width = detect_width
-        self.hands = None
+        self.hands = []
+        self.both, self.looked = False, -1.
 
     def __enter__(self):
         try:
             import cv2
             import mediapipe as mp
             self.cv = cv2
-            self.hands = mp.solutions.hands.Hands(static_image_mode=False, **self.settings)
+            self.hands = [mp.solutions.hands.Hands(static_image_mode=False, max_num_hands=n, **self.settings)
+                          for n in (1, 2)]
         except (ImportError, AttributeError) as exc:
             raise RuntimeError('Falta mediapipe 0.10.21 u OpenCV. Ejecuta INSTALAR.bat.') from exc
         except OSError as exc:
@@ -53,9 +62,9 @@ class HandsTracker:
         return self
 
     def __exit__(self, *args):
-        if self.hands is not None:
-            self.hands.close()
-            self.hands = None
+        for hands in self.hands:
+            hands.close()
+        self.hands = []
 
     def process(self, mirrored_bgr):
         h, w = mirrored_bgr.shape[:2]
@@ -64,4 +73,12 @@ class HandsTracker:
                                           interpolation=self.cv.INTER_AREA)
         rgb = self.cv.cvtColor(mirrored_bgr, self.cv.COLOR_BGR2RGB)
         rgb.flags.writeable = False
-        return unpack_hands(self.hands.process(rgb))
+        now = time.perf_counter()
+        if not self.thorough and not self.both and now - self.looked < LOOK_AGAIN:
+            out = unpack_hands(self.hands[0].process(rgb))
+            if not np.isfinite(out[:, 0, 0]).any():
+                self.looked = -1.                 # cuando aparezca una mano, se busca la otra enseguida
+            return out
+        out = unpack_hands(self.hands[1].process(rgb))
+        self.both, self.looked = bool(np.isfinite(out[:, 0, 0]).all()), now
+        return out

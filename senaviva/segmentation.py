@@ -46,10 +46,6 @@ class MotionSegmenter:
     def recording(self):
         return bool(self._frames)
 
-    @property
-    def frame_count(self):
-        return len(self._frames) if self._frames else len(self._pending)
-
     def _energy(self, raw, now):
         wrist=raw[:,0,:2]
         middle=raw[:,9,:2]

@@ -1,13 +1,14 @@
 """Piezas comunes de la ventana (Tkinter)."""
+import sys
 import tkinter as tk
 
 import numpy as np
 
-from .drawing import draw_hand, draw_scene, scene_view
+from .drawing import PhotoGuide, draw_hand, draw_scene, scene_view
 
 BG, PANEL, CARD = '#0b1220', '#121c2f', '#1d2c47'
 FG, MUTED, ACCENT = '#f4f8ff', '#a9bddb', '#4ae9ff'
-OK, WARN, DANGER = '#4ade80', '#ffd24a', '#f87171'
+OK, WARN = '#4ade80', '#ffd24a'
 BLUE, GREEN, RED = '#1c6f92', '#1b7f4f', '#8a2f3d'
 FONT = 'Segoe UI'
 
@@ -21,7 +22,65 @@ def photo(bgr, max_w, max_h):
         bgr = cv2.resize(bgr, (max(1, int(w * k)), max(1, int(h * k))),
                          interpolation=cv2.INTER_AREA if k < 1 else cv2.INTER_LINEAR)
     h, w = bgr.shape[:2]
-    return tk.PhotoImage(data=b'P6 %d %d 255\n' % (w, h) + bgr[:, :, ::-1].tobytes(), format='PPM')
+    return tk.PhotoImage(data=b'P6 %d %d 255\n' % (w, h) + cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB).tobytes(),
+                         format='PPM')
+
+
+class Video(tk.Frame):
+    """Imagen de la cámara ajustada a su contenedor.
+
+    En Windows se pinta directamente en la ventana: 8 ms por imagen en vez de 50 con Tkinter.
+    """
+
+    def __init__(self, parent):
+        super().__init__(parent, bg='')
+        self._frame = self._size = None
+        self._label = None
+        if sys.platform == 'win32':
+            import ctypes
+            from ctypes import wintypes as w
+            self._user, self._gdi = ctypes.WinDLL('user32'), ctypes.WinDLL('gdi32')
+            self._user.GetDC.argtypes, self._user.GetDC.restype = [w.HWND], w.HDC
+            self._user.ReleaseDC.argtypes = [w.HWND, w.HDC]
+            self._gdi.SetDIBitsToDevice.argtypes = [w.HDC, *[ctypes.c_int] * 2, *[w.DWORD] * 2, *[ctypes.c_int] * 2,
+                                                    *[w.UINT] * 2, ctypes.c_void_p, ctypes.c_char_p, w.UINT]
+            self.bind('<Expose>', lambda e: self._paint())
+        else:
+            self._label = tk.Label(self, bg='black', bd=0)
+            self._label.pack()
+
+    def show(self, bgr):
+        import cv2
+        h, w = bgr.shape[:2]
+        k = min(self.master.winfo_width() / w, self.master.winfo_height() / h)
+        size = max(int(w * k) // 4 * 4, 4), max(int(h * k), 4)       # Windows pide filas múltiplos de 4
+        if self._label:
+            self._frame = photo(bgr, *size)
+            self._label.configure(image=self._frame)
+        else:
+            self._frame = cv2.resize(bgr, size, interpolation=cv2.INTER_LINEAR)
+        if size != self._size:
+            self._size = size
+            self.place(relx=.5, rely=.5, anchor='center', width=size[0], height=size[1])
+        if not self._label:
+            self._paint()
+
+    def hide(self):
+        self._frame = self._size = None
+        self.place_forget()
+
+    def _paint(self):
+        import struct
+        if self._frame is None or not self.winfo_ismapped():
+            return
+        h, w = self._frame.shape[:2]
+        window = self.winfo_id()
+        dc = self._user.GetDC(window)
+        try:
+            header = struct.pack('<IiiHHIIiiII', 40, w, -h, 1, 24, 0, 0, 0, 0, 0, 0)
+            self._gdi.SetDIBitsToDevice(dc, 0, 0, w, h, 0, 0, 0, h, self._frame.ctypes.data, header, 0)
+        finally:
+            self._user.ReleaseDC(window, dc)
 
 
 def button(parent, text, command, color=CARD, size=10, **kw):
@@ -46,6 +105,17 @@ def radio(parent, text, variable, value, command=None, bg=PANEL):
     return tk.Radiobutton(parent, text=text, variable=variable, value=value, command=command or (lambda: None),
                           bg=bg, fg=FG, selectcolor=CARD, activebackground=bg, activeforeground=FG,
                           font=(FONT, 10), anchor='w', justify='left')
+
+
+def dropdown(parent, variable, options, command):
+    """Botón que abre una lista corta para elegir una opción."""
+    widget = tk.Menubutton(parent, bg=CARD, fg=FG, activebackground=ACCENT, activeforeground=BG, relief='flat',
+                           bd=0, cursor='hand2', takefocus=1, font=(FONT, 12, 'bold'), padx=8, pady=5)
+    menu = widget['menu'] = tk.Menu(widget, tearoff=0, bg=CARD, fg=FG, activebackground=ACCENT, activeforeground=BG,
+                                    selectcolor=ACCENT, font=(FONT, 12))
+    for value, text in options:
+        menu.add_radiobutton(label=text, variable=variable, value=value, command=command)
+    return widget
 
 
 def check(parent, text, variable, command=None, bg=PANEL):
@@ -73,14 +143,31 @@ def scale(parent, variable, low, high, step, command, **kw):
                     command=lambda _: command(), **kw)
 
 
-def slider(parent, text, variable, low, high, command):
-    """Ajuste fino en segundos."""
-    row = tk.Frame(parent, bg=PANEL)
-    tk.Label(row, text=text, bg=PANEL, fg=FG, font=(FONT, 10), anchor='w').pack(side='left')
-    tk.Label(row, textvariable=variable, bg=PANEL, fg=ACCENT, font=(FONT, 10, 'bold'), width=4
-             ).pack(side='right')
-    scale(row, variable, low, high, .1, command).pack(side='right', fill='x', expand=True, padx=(8, 0))
-    return row
+class Seconds(tk.StringVar):
+    """Segundos escritos a mano; acepta coma o punto."""
+
+    def __init__(self, value):
+        super().__init__()
+        self.set(value)
+
+    def set(self, value):
+        super().set(f'{float(value):g}')
+
+    def seconds(self, current, low, high):
+        try:
+            return min(max(float(self.get().replace(',', '.')), low), high)
+        except ValueError:
+            return current
+
+
+def number(parent, variable, low, high, command):
+    """Casilla para escribir un número o cambiarlo con las flechas."""
+    box = tk.Spinbox(parent, textvariable=variable, from_=low, to=high, increment=.1, width=5, font=(FONT, 11, 'bold'),
+                     bg=CARD, fg=ACCENT, insertbackground=FG, buttonbackground=CARD, relief='flat', justify='center',
+                     command=command)
+    for event in ('<Return>', '<FocusOut>'):
+        box.bind(event, lambda e: command())
+    return box
 
 
 class Ring(tk.Canvas):
@@ -104,6 +191,7 @@ class Ring(tk.Canvas):
 
 class HandView(tk.Canvas):
     """Guía visual: la mano de una letra, una seña propia en movimiento o una imagen."""
+    guide = None            # fotos de las letras; se cargan una vez y se comparten
 
     def __init__(self, parent, size):
         super().__init__(parent, width=size, height=size, bg=BG, highlightthickness=0)
@@ -121,6 +209,10 @@ class HandView(tk.Canvas):
             return
         self.stop()
         self._key = key
+        HandView.guide = HandView.guide or PhotoGuide()
+        if name in HandView.guide.tiles:
+            self._put(HandView.guide.draw(name, self.size, mirror, marks))
+            return
         p = np.asarray(points, np.float32) * ((-1, 1, 1) if mirror else (1, 1, 1))
         self._put(draw_hand(p, self.size, marks, name))
 

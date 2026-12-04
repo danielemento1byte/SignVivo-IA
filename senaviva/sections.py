@@ -2,41 +2,54 @@
 import threading
 import tkinter as tk
 from tkinter import filedialog, messagebox
+import os
 import webbrowser
+
+import numpy as np
 
 from .calibration import estimate_profile, save_profile
 from .config import MIN_SAMPLES, ROOT, SAMPLES_PER_SIGN
-from .engine import MODEL_FLOOR, VOICE_MODES
+from .engine import MODEL_FLOOR
 from .gestures import self_test
 from .learning import check_sample, conflicts, independent_test, outliers
-from .packages import PackageError, duplicates, export_package, import_package, read_package
-from .practice import PaceMeter, speed_for_hold
+from .packages import PackageError, duplicates, export_package, import_package, package_id, read_package
+from .practice import REST, PaceMeter, is_key, resting, speed_for_hold, times_for_speed
 from .recorder import Recorder
 from .storage import ORIGINS, clean_label
-from .widgets import (ACCENT, BLUE, CARD, FG, FONT, GREEN, MUTED, OK, PANEL, RED, WARN, HandView, button, check,
-                      entry, label, listbox, radio, slider)
+from .widgets import (ACCENT, BLUE, CARD, FG, FONT, GREEN, MUTED, OK, PANEL, RED, WARN, HandView, Seconds, button, check,
+                      entry, label, listbox, number, radio)
 
 PANELS = (('inicio', ''), ('menu', 'Menú'), ('asistente', 'Ajustar a ti'), ('ensenar', 'Enseñar una seña'),
-          ('biblioteca', 'Biblioteca'), ('ajustes', 'Ajustes'))
-TABS = (('mias', 'Mis señas'), ('cotidianas', 'Cotidianas'), ('paquetes', 'Paquetes'))
+          ('biblioteca', 'Mis señas'), ('tiempos', 'Tiempos de espera'), ('ajustes', 'Ajustes'))
+TABS = (('mias', 'Mis señas'), ('bibliotecas', 'Bibliotecas'))
+OWN = 'Las que yo enseñé'
 OFFICIAL_GUIDE = 'https://repositorio.minedu.gob.pe/handle/20.500.12799/5545'
 PACE_WORD = 'HOLA'
 TEST_TRIES = 3
+TIME_LIMITS = {'hold': (.2, 20.), 'letter_hold': (.1, 10.), 'letter_repeat': (0., 30.), 'word_pause': (.3, 30.),
+               'space_hold': (.2, 20.), 'question': (2., 60.), 'countdown': (0., 30.)}
 STRICT, STRICT_FLOOR = 1.2, .75
 
-# expresiones cotidianas sugeridas: nombres para enseñar o importar, no traen la seña
-DAILY = {
-    'Saludos': ['Hola', 'Adiós', 'Buenos días', 'Buenas tardes', 'Buenas noches'],
-    'Cortesía': ['Gracias', 'Por favor', 'Disculpa'],
-    'Necesidades': ['Agua', 'Comida', 'Baño', 'Ayuda', 'Descansar'],
-    'Respuestas': ['Sí', 'No', 'Bien', 'Mal'],
-    'Personas y lugares': ['Familia', 'Amigo', 'Casa', 'Universidad', 'Hospital'],
-    'Acciones': ['Querer', 'Necesitar', 'Comer', 'Beber', 'Caminar', 'Entender'],
-}
 CATEGORY_SHORT = {'letra': 'letra · ', 'referencia': 'solo consulta · ', 'palabra': ''}
 ORIGIN_SHORT = {'verificada': 'LSP revisada', 'lsp': 'LSP sin revisar', 'personalizada': 'personalizada'}
 LICENSES = ('Solo uso personal y no comercial', 'CC BY 4.0', 'CC BY-SA 4.0', 'CC0 1.0')
-COMMUNITY = ROOT / 'bibliotecas'
+COMMUNITY = ROOT / 'bibliotecas'        # paquetes que vienen con el proyecto
+SHARED = ROOT / 'compartir'             # carpeta de la persona: exportar aquí e importar lo de otros
+
+
+def _hands(examples):
+    """Manos que se ven en la mayoría de los cuadros."""
+    seen = np.concatenate([np.isfinite(e).all(axis=(2, 3)).sum(axis=1) for e in examples])
+    return 2 if (seen == 2).mean() > .5 else 1
+
+
+def without_rest(frames):
+    """Quita la mano que descansó durante la grabación. Si todo es descanso, no queda nada."""
+    out = np.array(frames)
+    for slot in range(2):
+        if np.mean([resting(f[slot]) for f in frames]) > .5:
+            out[:, slot] = np.nan
+    return out
 
 
 class Sections:
@@ -68,13 +81,14 @@ class Sections:
     def _section_menu(self, f):
         for text, command, color in (
                 ('＋  Enseñar una seña', self.new_sign, GREEN),
-                ('Mis señas y biblioteca', lambda: self.show('biblioteca'), CARD),
+                ('Mis señas y bibliotecas', lambda: self.show('biblioteca'), CARD),
+                ('Tiempos de espera', lambda: self.show('tiempos'), CARD),
                 ('Ajustar a mi mano y mi ritmo', lambda: self.show('asistente'), CARD),
                 ('Ajustes', lambda: self.show('ajustes'), CARD),
                 ('Manual de uso', self.open_manual, CARD),
                 ('Guía oficial de LSP (Minedu, Internet)', lambda: webbrowser.open(OFFICIAL_GUIDE), CARD),
                 ('Salir', self.close, RED)):
-            self._put(button(f, text, command, color, 13, anchor='w', padx=16, pady=9), pady=4)
+            self._put(button(f, text, command, color, 13, anchor='w', padx=16, pady=8), pady=3)
 
     def open_manual(self):
         webbrowser.open((ROOT / 'docs' / 'manual.html').as_uri())
@@ -124,10 +138,7 @@ class Sections:
         with self.worker.lock:
             self.engine.pace = PaceMeter() if step == 1 else None
             self.engine.paused = step != 1
-            if step == 1:
-                self.engine.set_mode('letras')
         if step == 1:
-            self.set_mode('letras')
             guides = getattr(alphabet, 'guides', {})
             for view, letter in zip(self.step_hands, PACE_WORD):
                 if letter in guides:
@@ -169,7 +180,9 @@ class Sections:
     def _section_ensenar(self, f):
         self._put(label(f, '¿Qué significa? (palabra, frase corta o una letra)', 11, FG), pady=(0, 2))
         self.teach_name = self._put(entry(f), ipady=5)
-        self._put(label(f, '¿Cómo es la seña?', 11, FG), pady=(10, 0))
+        self._put(label(f, 'Para usarla mientras deletreas, hazla con la mano que NO deletrea, '
+                           'o con las dos.', 11, WARN), pady=(8, 0))
+        self._put(label(f, '¿Cómo es la seña?', 11, FG), pady=(8, 0))
         self.teach_kind = tk.StringVar(value='fija')
         for value, text in (('fija', 'Quieta (una postura)'), ('movimiento', 'Con movimiento')):
             self._put(radio(f, text, self.teach_kind, value))
@@ -197,21 +210,42 @@ class Sections:
                                          'ángulo.', fg=MUTED)
         self.teach_name.focus_set()
 
-    def train_letter(self, letter):
-        """Un clic: cinco ejemplos que mejoran la lectura de esa letra para esta persona."""
-        if not letter or not (self.agreed or self.ask(
-                'Enseñar una letra', 'La app guardará en este equipo los puntos de tu mano (no video) para '
+    def teach_current(self):
+        """Un clic: cinco ejemplos que adaptan la letra o seña elegida a esta persona."""
+        name = self._current()
+        if not name or not (self.agreed or self.ask(
+                'Enseñar mi forma', 'La app guardará en este equipo los puntos de tus manos (no video) para '
                 'reconocerte mejor. ¿Lo autorizas?')):
             return
         self.agreed = True
-        existing = next((s.kind for s in self.store.samples() if s.label == letter), None)
-        kind = existing or ('movimiento' if letter in 'JÑZ' else 'fija')
-        self._record(('ensenar', letter, kind, 'letra', 'personalizada'), kind, SAMPLES_PER_SIGN)
+        letter = bool(self.engine.target)
+        kind = next((x.kind for x in self.store.samples() if x.label == name),
+                    'movimiento' if letter and name in 'JÑZ' else 'fija')
+        self._record(('ensenar', name, kind, 'letra' if letter else 'palabra', self.store.meta(name)['origen']),
+                     kind, SAMPLES_PER_SIGN)
+
+    def forget_current(self):
+        self.delete_signs([self._current()])
+
+    def delete_signs(self, names):
+        names = [n for n in names if n]
+        shown = ', '.join(n.replace('_', ' ') for n in names)
+        if names and self.ask('Eliminar', f'¿Eliminar lo que enseñaste de {shown}? No se puede deshacer.'):
+            try:
+                for name in names:
+                    self.store.delete_sign(name)
+            except OSError as exc:
+                self._report(f'No se pudo eliminar todo: {exc}', WARN)
+                self.rebuild()
+                return
+            self.hand.stop()
+            self._report(f'Eliminado: {shown}.')
+            self.rebuild()
 
     def start_teaching(self):
         try:
             name, kind = clean_label(self.teach_name.get()), self.teach_kind.get()
-            category = 'letra' if len(name) == 1 and name.isalpha() else 'palabra'
+            category = 'letra' if is_key(name) else 'palabra'
             existing = next((s for s in self.store.samples() if s.label == name), None)
             if existing and existing.kind != kind:
                 raise ValueError(f'«{name}» ya existe como seña {existing.kind}.')
@@ -241,7 +275,7 @@ class Sections:
     def _record(self, job, kind, repetitions):
         self.job = job
         self.notify('')
-        self.worker.start_recording(Recorder(kind, repetitions))
+        self.worker.start_recording(Recorder(kind, repetitions, self.engine.countdown))
         self.root.focus_set()
 
     def cancel_recording(self):
@@ -278,13 +312,27 @@ class Sections:
         """Guarda solo los ejemplos buenos y pide repetir los que faltan."""
         problems, good = [], []
         for frames in recorder.samples:
+            if name != REST:
+                frames = without_rest(frames)
             problem = check_sample(frames, kind)
             if problem:
                 problems.append(problem)
             else:
                 good.append(frames)
         old = [s.frames for s in self.store.samples() if s.label == name]
-        odd = {i - len(old) for i in outliers(old + good, kind) if i >= len(old)}
+        if old and good and _hands(old) != _hands(good):
+            if len(good) < 3:
+                self._report('No se vieron bien las manos: no se cambió nada. Repítela con más luz.', WARN)
+                return
+            if not self.ask('Cambiar la seña', f'«{name}» estaba con {_hands(old)} mano(s) y ahora la hiciste con '
+                            f'{_hands(good)}. ¿Reemplazar la anterior?'):
+                self._report('No se cambió nada.')
+                return
+            self.store.delete_sign(name)
+            old = []
+        # con tres o más ejemplos nuevos se comparan entre sí: así se aprende otra forma de hacerla
+        base = [] if len(good) >= 3 else old
+        odd = {i - len(base) for i in outliers(base + good, kind) if i >= len(base)}
         if odd:
             problems += ['distinto de los demás'] * len(odd)
             good = [f for i, f in enumerate(good) if i not in odd]
@@ -320,6 +368,8 @@ class Sections:
     def rebuild(self, check=None, prefix=''):
         """Recalcula los reconocedores fuera del hilo de la ventana."""
         result = {}
+        self._rebuilds += 1
+        turn = self._rebuilds
 
         def work():
             result['models'] = self._recognizers()
@@ -332,7 +382,7 @@ class Sections:
         thread.start()
 
         def wait():
-            if self._closing:
+            if self._closing or turn != self._rebuilds:      # ya hay un cálculo más nuevo
                 return
             if thread.is_alive():
                 self.root.after(100, wait)
@@ -399,32 +449,19 @@ class Sections:
             getattr(self, f'_tab_{key}')(self.tabs[key])
         self.show_tab(TABS[0][0])
 
-    def _tab_paquetes(self, f):
-        self._put(label(f, 'Incluido: alfabeto manual peruano (siempre disponible en «Letras»).', 10), pady=4)
-        self._put(label(f, 'Para instalar (carpeta «bibliotecas»)', 10, ACCENT, True), pady=(6, 2))
-        self.community_list = self._put(listbox(f, 3))
-        row = self._put(tk.Frame(f, bg=PANEL), pady=3)
-        for text, command in (('Instalar el elegido', self.install_community),
-                              ('Importar archivo…', self.import_dialog)):
+    def _tab_bibliotecas(self, f):
+        self._put(label(f, 'Marca las que quieres usar. Si dos tienen las mismas posturas, queda la última que '
+                           'actives.', 10), pady=4)
+        self.library_rows = self._put(tk.Frame(f, bg=PANEL), pady=2)
+        row = self._put(tk.Frame(f, bg=PANEL), pady=6)
+        for text, command in (('Importar…', self.import_dialog), ('Abrir carpeta', self.open_shared)):
             button(row, text, command, BLUE).pack(side='left', expand=True, fill='x', padx=2)
-        self._put(label(f, 'Ya instalados', 10, ACCENT, True), pady=(6, 2))
-        self.library_list = self._put(listbox(f, 3))
-        self._put(button(f, 'Quitar el elegido', self.delete_library, RED), pady=3)
+        self._put(label(f, 'Las que exportas se guardan en la carpeta «compartir». Pon ahí los archivos .svp que te '
+                           'pasen y aparecerán en esta lista.', 9))
 
-    def _tab_cotidianas(self, f):
-        self.daily_group = tk.StringVar(value='Saludos')
-        menu = tk.OptionMenu(f, self.daily_group, *DAILY, command=lambda _: self.refresh_daily())
-        menu.configure(bg=CARD, fg=FG, activebackground=ACCENT, relief='flat', highlightthickness=0,
-                       font=(FONT, 10))
-        self._put(menu)
-        self.daily_summary = self._put(label(f, '', 9))
-        self.daily_list = self._put(listbox(f, 7))
-        self.daily_list.bind('<<ListboxSelect>>', lambda e: self.preview_daily())
-        row = self._put(tk.Frame(f, bg=PANEL), pady=3)
-        for text, command, color in (('Enseñar', self.daily_teach, GREEN),
-                                     ('Escribir en el mensaje', self.daily_write, CARD)):
-            button(row, text, command, color).pack(side='left', expand=True, fill='x', padx=2)
-        self._put(label(f, 'Estas expresiones no traen la seña: enséñala o importa un paquete.', 9), pady=2)
+    def open_shared(self):
+        SHARED.mkdir(exist_ok=True)
+        os.startfile(SHARED)
 
     def _tab_mias(self, f):
         self.sign_list = self._put(listbox(f, 6, selectmode='extended'))
@@ -466,84 +503,70 @@ class Sections:
         if chosen:
             self.preview_sign(chosen[-1][0])
 
-    # cotidianas
-    def refresh_daily(self):
-        counts = {name: n for (name, _), n in self.store.summary().items()}
-        words = DAILY[self.daily_group.get()]
-        self.daily_list.delete(0, 'end')
-        for word in words:
-            n = counts.get(clean_label(word), 0)
-            state = '✔ lista' if n >= MIN_SAMPLES else f'faltan {MIN_SAMPLES - n}' if n else 'por enseñar'
-            self.daily_list.insert('end', f'{word}  ·  {state}')
-        ready = len(self.taught_daily())
-        self.daily_summary.configure(text=f'Listas: {ready} de {sum(map(len, DAILY.values()))}')
-
-    def taught_daily(self):
-        counts = {name: n for (name, _), n in self.store.summary().items()}
-        names = [clean_label(w) for words in DAILY.values() for w in words]
-        return [n for n in names if counts.get(n, 0) >= MIN_SAMPLES]
-
-    def daily_word(self):
-        chosen = self.daily_list.curselection()
-        if not chosen:
-            self.library_report.configure(text='Primero elige una expresión de la lista.')
-            return None
-        return DAILY[self.daily_group.get()][chosen[0]]
-
-    def preview_daily(self):
-        word = self.daily_word()
-        if word:
-            self.library_report.configure(text='')
-            self.preview_sign(clean_label(word))
-
-    def daily_teach(self):
-        word = self.daily_word()
-        if word:
-            name = clean_label(word)
-            existing = next((s.kind for s in self.store.samples() if s.label == name), 'fija')
-            self.new_sign(word, existing, self.store.meta(name)['origen'])
-
-    def daily_write(self):
-        word = self.daily_word()
-        if word:
-            self.add_word(word)
-            self.library_report.configure(text=f'«{word}» añadida al mensaje.')
-
-    # paquetes de la carpeta compartida
-    def refresh_community(self):
-        self.community_paths = sorted(COMMUNITY.glob('*.svp'))
-        self.community_list.delete(0, 'end')
-        for path in self.community_paths:
-            self.community_list.insert('end', path.stem.replace('_', ' '))
-        if not self.community_paths:
-            self.community_list.insert('end', 'Aún no hay paquetes. Añade archivos .svp a la carpeta.')
-
-    def install_community(self):
-        chosen = self.community_list.curselection()
-        if not chosen or chosen[0] >= len(self.community_paths):
-            self.library_report.configure(text='Elige un paquete de la lista.')
-            return
-        self.confirm_import(self.community_paths[chosen[0]])
-
+    # bibliotecas
     def refresh_library(self):
-        summary = self.store.summary()
+        summary, found = self.store.summary(), {'': set()}
         self.sign_keys = sorted(summary)
         self.sign_list.delete(0, 'end')
         for name, kind in self.sign_keys:
             n = summary[(name, kind)]
             info = self.store.meta(name)
             state = f'{n} ej.' if n >= MIN_SAMPLES else f'faltan {MIN_SAMPLES - n}'
-            self.sign_list.insert('end', f'{name.replace("_", " ")} · '
-                                         f'{CATEGORY_SHORT[info["categoria"]]}{kind} · '
+            self.sign_list.insert('end', f'{name.replace("_", " ")} · {CATEGORY_SHORT[info["categoria"]]}{kind} · '
                                          f'{ORIGIN_SHORT[info["origen"]]} · {state}')
-        self.library_ids = []
-        self.library_list.delete(0, 'end')
-        for ident, info in self.store.libraries().items():
-            self.library_ids.append(ident)
-            self.library_list.insert('end', f'{info.get("nombre", "?")} · '
-                                            f'{info.get("verificacion", "?")} · {info.get("licencia", "")}')
-        self.refresh_daily()
-        self.refresh_community()
+        for _, s, ident in self.store.entries():
+            found.setdefault(ident, set()).add(s.label)
+        known = self.store.libraries()
+        for w in self.library_rows.winfo_children():
+            w.destroy()
+        for ident, labels in found.items():
+            if labels:
+                name = known.get(ident, {}).get('nombre', '?') if ident else OWN
+                self._library_row(ident, name, sorted(labels))
+        for path in (p for folder in (SHARED, COMMUNITY) for p in sorted(folder.glob('*.svp'))):
+            if package_id(path) not in (None, *known):
+                row = tk.Frame(self.library_rows, bg=PANEL)
+                row.pack(fill='x', pady=2)
+                button(row, '＋ Añadir', lambda p=path: self.confirm_import(p), GREEN, pady=2).pack(side='right')
+                label(row, path.stem.replace('_', ' '), 11, wrap=False).pack(side='left', padx=6)
+
+    def _library_row(self, ident, name, labels):
+        row = tk.Frame(self.library_rows, bg=PANEL)
+        row.pack(fill='x', pady=2)
+        if ident:
+            button(row, '✕', lambda: self.delete_library(ident, name), RED, pady=2).pack(side='right', padx=(2, 0))
+        button(row, 'Exportar', lambda: self.export_dialog(labels, name), CARD, pady=2).pack(side='right')
+        on = row.on = tk.BooleanVar(value=ident not in self.off)
+        check(row, f'{name} · {len(labels)}', on, lambda: self.use_library(ident, on.get())
+              ).pack(side='left', fill='x', expand=True)
+
+    @property
+    def off(self):
+        """Bibliotecas desactivadas; '' son las señas propias."""
+        return self.settings.get('apagadas', [])
+
+    def use_library(self, ident, on):
+        """Activa o desactiva una biblioteca; al activarla, apaga las que tienen las mismas posturas."""
+        def work():
+            groups = {}
+            for _, s, library in self.store.entries():
+                if library == ident or library not in off:
+                    groups.setdefault(library, []).append(s)
+            mine = {s.label for s in groups.get(ident, ())}
+            return [x for x, samples in groups.items() if x != ident and x and any(
+                (a in mine) != (b in mine) for a, b, _ in conflicts(groups.get(ident, []) + samples))]
+
+        def done(clash):
+            clash = clash if isinstance(clash, list) else []
+            self.settings['apagadas'] = sorted({*off, *clash})
+            self._save_settings()
+            names = [self.store.libraries().get(x, {}).get('nombre', '?') for x in clash]
+            self.rebuild()
+            self.library_report.configure(text=f'Desactivé {", ".join(names)}: usa las mismas posturas.' if names else
+                                          'Activada.' if on else 'Desactivada. Sus señas siguen guardadas.')
+
+        off = [x for x in self.off if x != ident] + ([] if on else [ident])
+        self.background(work, done) if on else done([])
 
     def selected_signs(self):
         return [self.sign_keys[i] for i in self.sign_list.curselection()]
@@ -578,7 +601,7 @@ class Sections:
 
         def apply():
             try:
-                if self.store.meta(old)['categoria'] == 'letra' and len(clean_label(name.get())) != 1:
+                if self.store.meta(old)['categoria'] == 'letra' and not is_key(clean_label(name.get())):
                     raise ValueError('Una letra se nombra con un solo carácter.')
                 self.store.rename(old, name.get())
             except (ValueError, OSError) as exc:
@@ -590,12 +613,7 @@ class Sections:
         button(win, 'Guardar', apply, GREEN).pack(fill='x')
 
     def delete_selected(self):
-        chosen = self._need_selection()
-        names = sorted({c[0] for c in chosen})
-        if names and self.ask('Eliminar señas', f'¿Borrar todos los ejemplos de {", ".join(names)}?'):
-            for name in names:
-                self.store.delete_sign(name)
-            self.rebuild()
+        self.delete_signs(sorted({c[0] for c in self._need_selection()}))
 
     def evaluate(self):
         """Autoevaluación y señas demasiado parecidas."""
@@ -614,13 +632,14 @@ class Sections:
         manifest = export_package(self.store, path, labels, name=str(path).replace('\\', '/')
                                   .rsplit('/', 1)[-1].rsplit('.', 1)[0], license_text=license_text,
                                   consent=consent)
+        self.refresh_library()
         self.library_report.configure(text=f'Exportadas {len(manifest["senas"])} señas '
                                            f'(estado: {manifest["verificacion"]}).')
         return manifest
 
-    def export_dialog(self):
-        """Exporta las señas elegidas o, si no hay ninguna elegida, todas."""
-        labels = [c[0] for c in self.selected_signs()] or None
+    def export_dialog(self, labels=None, name='Mis señas'):
+        """Exporta esas señas, las elegidas en la lista o, si no hay ninguna, todas."""
+        labels = labels or [c[0] for c in self.selected_signs()] or None
         if not self.store.samples():
             self.library_report.configure(text='Todavía no hay señas que exportar.')
             return
@@ -639,8 +658,9 @@ class Sections:
             if not agree.get():
                 messagebox.showwarning('Exportar', 'Marca la autorización.', parent=win)
                 return
+            SHARED.mkdir(exist_ok=True)
             path = filedialog.asksaveasfilename(parent=win, defaultextension='.svp',
-                                                initialfile='Mis_Senas.svp',
+                                                initialfile=name.replace(' ', '_') + '.svp', initialdir=SHARED,
                                                 filetypes=[('Paquete SeñaViva', '*.svp')])
             if path:
                 try:
@@ -662,7 +682,8 @@ class Sections:
         return report
 
     def import_dialog(self):
-        path = filedialog.askopenfilename(parent=self.root, filetypes=[('Paquete SeñaViva', '*.svp')])
+        path = filedialog.askopenfilename(parent=self.root, initialdir=SHARED if SHARED.exists() else None,
+                                          filetypes=[('Paquete SeñaViva', '*.svp')])
         if path:
             self.confirm_import(path)
 
@@ -696,15 +717,34 @@ class Sections:
 
         button(win, 'Importar (tengo permiso para usar estos datos)', run, GREEN).pack(fill='x', pady=8)
 
-    def delete_library(self):
-        chosen = self.library_list.curselection()
-        if not chosen:
-            self.library_report.configure(text='Elige un paquete instalado.')
-            return
-        ident = self.library_ids[chosen[0]]
-        if self.ask('Eliminar biblioteca', '¿Quitar los ejemplos que llegaron con esta biblioteca?'):
+    def delete_library(self, ident, name):
+        if self.ask('Quitar biblioteca', f'¿Quitar «{name}» y sus señas de este equipo?'):
             self.store.delete_library(ident)
             self.rebuild()
+
+    # ---------- tiempos ----------
+    def _section_tiempos(self, f):
+        self._put(label(f, 'Cuánto espera el programa en cada paso, en segundos. Escribe el número que quieras.', 11), pady=(0, 6))
+        self.times = {}
+        for title, rows in (
+                ('Deletrear', (('letter_hold', 'Mantener una letra para escribirla'),
+                               ('letter_repeat', 'Seguir mostrándola para repetirla (0 = nunca)'),
+                               ('space_hold', 'Mano abierta (espacio) o pulgar (borrar, decir)'),
+                               ('word_pause', 'Sin mano para poner un espacio'))),
+                ('Mis señas', (('hold', 'Mantener una seña para escribirla'),
+                               ('question', 'Esperar mi respuesta a «¿Dijiste…?»'),
+                               ('countdown', 'Prepararme antes de grabar')))):
+            self._put(label(f, title, 11, ACCENT, True), pady=(8, 0))
+            for name, text in rows:
+                self.times[name] = Seconds(getattr(self.engine, name))
+                row = self._put(tk.Frame(f, bg=PANEL), pady=3)
+                number(row, self.times[name], *TIME_LIMITS[name], self.apply_times).pack(side='right')
+                label(row, text, 11, FG).pack(side='left', fill='x', expand=True)
+        self._put(button(f, 'Volver a los tiempos normales', self.normal_times, CARD, 11), pady=12)
+
+    def normal_times(self):
+        self.engine.question, self.engine.countdown = 10., 2.5
+        self.set_times(*times_for_speed(6))
 
     # ---------- ajustes ----------
     def _section_ajustes(self, f):
@@ -713,25 +753,12 @@ class Sections:
         for value, text in (('peruano', 'Alfabeto peruano (LSP)'), ('asl', 'Alfabeto estadounidense (ASL)'),
                             ('mias', 'Solo las letras que yo enseñé')):
             self._put(radio(f, text, self.alphabet, value, self.change_alphabet), pady=0)
-        self._put(label(f, 'Tiempos exactos, en segundos', 10, ACCENT, True), pady=(2, 0))
-        self.times = {name: tk.DoubleVar(value=getattr(self.engine, name)) for name in
-                      ('letter_hold', 'letter_repeat', 'word_pause', 'hold')}
-        for name, text, low, high in (('letter_hold', 'Escribir la letra', .2, 1.5),
-                                      ('letter_repeat', 'Repetirla si sigo (0 = no)', 0, 3),
-                                      ('word_pause', 'Sin mano: espacio', .8, 4),
-                                      ('hold', 'Mantener una seña', .4, 2)):
-            self._put(slider(f, text, self.times[name], low, high, self.apply_times))
-        self._put(label(f, 'Voz', 10, ACCENT, True), pady=(2, 0))
-        self.voice_mode = tk.StringVar(value=self.engine.voice_mode)
-        for value, text in zip(VOICE_MODES, ('Cada palabra, al terminarla', 'La frase completa, al bajar las manos',
-                                             'Solo cuando pulso «Hablar»')):
-            self._put(radio(f, text, self.voice_mode, value, self.apply_settings))
         self._put(label(f, 'Otros', 10, ACCENT, True), pady=(2, 0))
-        self.confirm_always = tk.BooleanVar(value=self.engine.confirm_always)
+        self.ask_signs = tk.BooleanVar(value=self.engine.ask)
         self.strict = tk.BooleanVar(value=self.strictness > 1)
         self.eco = tk.BooleanVar(value=bool(self.settings.get('eco')))
         self.use_model = tk.BooleanVar(value=self.engine.use_model)
-        for variable, text in ((self.confirm_always, 'Preguntarme antes de escribir una seña'),
+        for variable, text in ((self.ask_signs, 'Preguntar «¿Dijiste…?» cuando dude de un movimiento'),
                                (self.strict, 'Más exigente (rechaza más dudas)'),
                                (self.eco, 'Modo ECO (computadora lenta)')):
             self._put(check(f, text, variable, self.apply_settings))
@@ -751,22 +778,21 @@ class Sections:
         self.refresh()
 
     def _time_variables(self):
-        for name, variable in self.times.items():
+        for name, variable in (*self.times.items(), ('letter_hold', self.delay)):
             variable.set(getattr(self.engine, name))
 
     def apply_times(self):
         with self.worker.lock:
             for name, variable in self.times.items():
-                setattr(self.engine, name, variable.get())
+                setattr(self.engine, name, variable.seconds(getattr(self.engine, name), *TIME_LIMITS[name]))
         self.speed.set(speed_for_hold(self.engine.letter_hold))
-        self._speed_label()
+        self._time_variables()
         self._save_settings()
 
     def apply_settings(self):
         self.strictness = STRICT if self.strict.get() else 1.
         with self.worker.lock:
-            self.engine.voice_mode = self.voice_mode.get()
-            self.engine.confirm_always = self.confirm_always.get()
+            self.engine.ask = self.ask_signs.get()
             self.engine.use_model = bool(self.lsp) and self.use_model.get()
             self.engine.recognizer.strictness = self.engine.letters.strictness = self.strictness
             self.engine.model_floor = STRICT_FLOOR if self.strictness > 1 else MODEL_FLOOR

@@ -78,7 +78,9 @@ class Message:
         self.words = []
         self.open = False
         self.options = []
+        self.spelled = set()      # palabras deletreadas: al borrar se reabren
         self.limit = limit
+        self.removed = []         # lo último que se borró de golpe, por si fue sin querer
         self.version = 0          # cambia con cada edición (la ventana la observa)
 
     def _changed(self):
@@ -91,6 +93,7 @@ class Message:
         word = ' '.join(str(word).replace('_', ' ').split())
         if word:
             self.words.append(word)
+            self.spelled.discard(word)
             self.open = False
             self._changed()
 
@@ -112,6 +115,7 @@ class Message:
         if not self.open:
             return ''
         self.open = False
+        self.spelled.add(self.words[-1])
         self._changed()
         return self.words[-1]
 
@@ -123,7 +127,11 @@ class Message:
         return self.space()
 
     def undo(self):
-        """Quita la última letra (palabra abierta) o la última palabra."""
+        """Quita lo último: la letra, el espacio tras deletrear, o la seña completa."""
+        if not self.open and self.words and self.words[-1] in self.spelled:
+            self.open, self.options = True, [{} for _ in self.words[-1]]
+            self._changed()
+            return
         if self.open and self.words and len(self.words[-1]) > 1:
             self.words[-1] = self.words[-1][:-1]
             self.options = self.options[:-1]
@@ -142,8 +150,14 @@ class Message:
             self._changed()
 
     def clear(self):
+        self.removed = self.words or self.removed
         self.words = []
         self.open = False
+        self._changed()
+
+    def restore(self):
+        """Recupera lo que se borró de golpe."""
+        self.words, self.removed = self.removed + self.words, []
         self._changed()
 
     @property

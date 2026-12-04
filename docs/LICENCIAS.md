@@ -17,12 +17,32 @@ Dependencias instaladas desde PyPI con las versiones de `requirements.txt`; no s
 ## Alfabeto peruano
 `modelos/alfabeto_lsp.npz` (MIT, como el código) se entrenó con puntos de las manos extraídos de:
 [Peruvian Sign Language Alphabet](https://www.kaggle.com/datasets/cristhianegoavil/peruvian-sign-language-alphabet)
-(Cristhian Egoavil, MIT), [ASL Dataset](https://www.kaggle.com/datasets/ayuraj/asl-dataset) (Ayush Thakur, CC0) y
-[ASL Alphabet Test](https://www.kaggle.com/datasets/danrasband/asl-alphabet-test) (Dan Rasband, CC0); de los dos
-últimos, solo posturas que coinciden con las peruanas o sirven para rechazar. No se redistribuyen fotos. Para el
-examen se usó además `cristhianegoavil/lenguaje-de-seas-peruano-technologies` (licencia sin indicar; no se
-entrena con él ni se distribuye). El alfabeto oficial es el del [Minedu](https://repositorio.minedu.gob.pe/handle/20.500.12799/5545)
+(Cristhian Egoavil, MIT), [ASL Dataset](https://www.kaggle.com/datasets/ayuraj/asl-dataset) (Ayush Thakur, CC0),
+[ASL Alphabet Test](https://www.kaggle.com/datasets/danrasband/asl-alphabet-test) (Dan Rasband, CC0),
+[American Sign Language Letters](https://universe.roboflow.com/david-lee-d0rhs/american-sign-language-letters) (David Lee, dominio público) y
+[ASL Alphabet Dataset](https://www.kaggle.com/datasets/dorukdemirci/asl-alphabet-dataset) (Doruk Demirci, Apache-2.0); de los
+cuatro últimos, solo posturas que coinciden con las peruanas o sirven para rechazar. Para el
+examen se usó además `cristhianegoavil/lenguaje-de-seas-peruano-technologies` y otras fotos públicas de manos (HaGRID entre ellas); solo
+para medir: no se entrena con ellas ni se distribuyen. El alfabeto oficial es el del [Minedu](https://repositorio.minedu.gob.pe/handle/20.500.12799/5545)
 (CC BY-NC-ND: se enlaza, no se copia).
+
+## Números
+`modelos/numeros_lsp.npz` (MIT, como el código) se entrenó con puntos de las manos de
+[Sign Language Digits Dataset](https://github.com/ardamavi/Sign-Language-Digits-Dataset) (Arda Mavi y Zeynep Dikle,
+Ankara Ayrancı Anadolu High School, Apache-2.0), ASL Dataset (CC0) y Peruvian Sign Language Alphabet (MIT). Las formas se
+comprobaron con la guía del [Minedu](https://repositorio.minedu.gob.pe/handle/20.500.12799/5545) (2015, p. 73), que no se copia.
+
+## Fotos guía de letras, números y gestos
+`modelos/guia_lsp.npz` contiene una foto recortada por letra, número y gesto (solo la mano), elegida y retocada con
+`herramientas/crear_guia.py`: la mayoría de [ASL Dataset](https://www.kaggle.com/datasets/ayuraj/asl-dataset) (Ayush Thakur,
+CC0) y G, H, P, Q, T y U de [Peruvian Sign Language Alphabet](https://www.kaggle.com/datasets/cristhianegoavil/peruvian-sign-language-alphabet)
+(© Cristhian Egoavil, [MIT](https://opensource.org/license/mit)). El pulgar es de
+[Thumbs Up](https://commons.wikimedia.org/wiki/File:Thumbs_Up.JPG) y
+[Right hand back against wall](https://commons.wikimedia.org/wiki/File:Right_hand_back_against_wall.jpg) (Wikimedia Commons, CC0);
+🤟 es de [I love you-gesture](https://commons.wikimedia.org/wiki/File:I_love_you-gesture.JPG) (Mattes, dominio público). Son una ayuda visual, no material oficial de LSP.
+
+## Señas para exponer
+`bibliotecas/Para_exponer.svp` y `Vida_diaria.svp` (CC0) contienen puntos de manos, no fotos, obtenidos de ASL Dataset (Ayush Thakur, CC0) con `herramientas/crear_exposicion.py`.
 
 ## Modelo del corpus
 `modelos/lsp/` se entrenó con PUCP-DGI156 (https://hdl.handle.net/20.500.12534/OJYYYS) y Aprendo

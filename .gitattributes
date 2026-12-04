@@ -3,3 +3,6 @@
 *.png binary
 *.jpg binary
 *.onnx binary
+*.pdf binary
+*.npz binary
+*.svp binary

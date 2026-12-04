@@ -84,27 +84,20 @@ class CameraWorker(threading.Thread):
     def run(self):
         try:
             while not self.stopping.is_set():
-                key = self._tracker_key()
-                eco, hands, detection = key
+                eco = self.eco
                 settings = ECO if eco else NORMAL
-                with self.tracker_class(settings['model_complexity'], settings['detect_width'],
-                                        hands, detection) as tracker:
-                    self._session(tracker, settings, key)
+                with self.tracker_class(settings['model_complexity'], settings['detect_width']) as tracker:
+                    self._session(tracker, settings, eco)
         except Exception as exc:     # se muestra en la ventana en vez de cerrar
             traceback.print_exc()
             self._publish(error=f'{exc}')
         finally:
             self._release()
 
-    def _tracker_key(self):
-        if self.recorder:            # grabar y calibrar siempre ven las dos manos
-            return self.eco, 2, .55
-        return self.eco, self.engine.hands_needed, .5 if self.engine.mode == 'letras' else .55
-
-    def _session(self, tracker, settings, key):
+    def _session(self, tracker, settings, eco):
         import cv2
         failures, last, fps = 0, None, 0.
-        while not self.stopping.is_set() and self._tracker_key() == key:
+        while not self.stopping.is_set() and self.eco == eco:
             started = time.perf_counter()
             if self.capture is None:
                 self.capture = self.opener(self.index)
@@ -126,6 +119,7 @@ class CameraWorker(threading.Thread):
             dark = float(frame[::16, ::16].mean()) < LOW_LIGHT
             frame = brighten(cv2.flip(frame, 1))
             now = time.perf_counter()
+            tracker.thorough = self.recorder is not None
             raw = tracker.process(frame)
             h, w = frame.shape[:2]
             recording = ''
@@ -141,7 +135,9 @@ class CameraWorker(threading.Thread):
                     view = self.engine.process(raw, now, (w, h))
             if view.speak:
                 self.voice.say(view.speak)
-            draw_on_camera(frame, raw, view.marks)
+            elif self.engine.voice_mode == 'todo' and len(view.emitted or '') == 1:
+                self.voice.say(view.emitted, letter=True)
+            draw_on_camera(frame, raw, view.marks, view.tags)
             if last is not None:
                 instant = 1 / max(now - last, 1e-3)
                 fps = instant if not fps else fps + .1 * (instant - fps)

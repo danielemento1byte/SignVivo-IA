@@ -92,14 +92,3 @@ def test_two_hands_with_same_label_are_both_kept():
     out = unpack_hands(_Result([('Right', .9), ('Right', .6)]))
     assert np.isfinite(out).all()
     assert out[1, 0, 0] == pytest.approx(.1) and out[0, 0, 0] == pytest.approx(.2)
-
-
-def test_detector_searches_one_hand_only_when_enough():
-    from senaviva.engine import Engine
-    assert Engine(Recognizer([])).hands_needed == 2
-    assert Engine(Recognizer(static_samples(HOLA=OPEN))).hands_needed == 1
-    pair = np.stack([frame(hand(OPEN, at=(.3, .6)), hand(FIST, at=(.7, .6)))] * 10)
-    engine = Engine(Recognizer([Sample('DOS', 'fija', pair)] * 3))
-    assert engine.hands_needed == 2
-    engine.set_mode('letras')
-    assert engine.hands_needed == 1

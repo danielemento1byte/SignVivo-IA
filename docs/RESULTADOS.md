@@ -6,24 +6,46 @@ Medido **con batería y con otros procesos usando ~55–80 % de la CPU**: son ci
 ## Alfabeto peruano incluido (03-12-2026)
 Cuatro redes pequeñas sobre los 21 puntos de la mano (299 KB, 0,6 ms por lectura).
 
-| Prueba | Aciertos | Entre las 3 primeras |
-|---|---|---|
-| Persona ausente del entrenamiento, lugares reales (598 fotos, 20 letras) | **88,0 %** | 99,0 % |
-| 4 800 fotos peruanas aparte (24 letras) | 98,3 % | 100 % |
+| Prueba | Modelo anterior | Modelo actual | Entre las 3 primeras |
+|---|---|---|---|
+| **5 personas nuevas** con sensor Kinect (2 075 fotos, 21 letras) | 83,9 % | **87,7 %** | 96,8 % |
+| Fotos peruanas (1 400, las 24 letras) | 98,7 % | 99,5 % | 100 % |
 
-- Cifras del modelo entrenado **sin** esa persona; el instalado la incluye, así que no puede volver a medirse con ella.
-- Las 20 letras de la primera prueba son las que coinciden en ASL y LSP (fotos ASL). Una sola persona.
-- Las 4 800 fotos pueden compartir manos con el entrenamiento: cifra optimista.
-- Peores letras con la persona nueva: N 7 % (leída como M), S 47 % (como N), G 70 % (como D).
-- **Deletreo simulado:** 48 palabras con esas fotos pasando por el detector y la aplicación completos, 0,9 s por
+- Las 5 personas nunca entran al entrenamiento; son fotos ASL, solo de las letras que se hacen igual en Perú. Se miraron también al
+  elegir los datos de entrenamiento, así que la cifra puede ser algo optimista. Las fotos peruanas pueden compartir manos con el entrenamiento.
+- Peores letras con personas nuevas: Q 32 % (leída como N o G), S 69 %, O 75 %, C 76 %, K 76 %.
+- **Señas propias** (5 ejemplos, mismas 5 personas, 6 señas): reconocidas 91,9 % (antes 82,6 %), confundidas entre sí 0,7 % (antes 3,4 %)
+  y otras posturas parecidas aceptadas por error 8,3 % (antes 30,5 %). Comparar con la primera capa de la red es lo que cambió.
+- **Letra enseñada por la persona:** se reconoce el 84 % (antes 73 %) y pisa a otra letra el 0,4 % (antes 4,5 %).
+- **Deletreo simulado con las 5 personas nuevas** (12 palabras por persona, fotos que cambian de golpe, 0,9 s por letra): 80 % de las
+  letras (modelo anterior 64 %) y 21 de 60 palabras exactas (antes 5). Sosteniendo 1,5 s: 84 % y 26 de 60. Casi todos los fallos son letras
+  que no salen, no letras equivocadas.
+- **Deletreo simulado, una persona, medido con el modelo anterior:** 48 palabras con esas fotos pasando por el detector y la aplicación completos, 0,9 s por
   letra a 12 imágenes/s: 243 de 248 letras correctas y 43 de 48 palabras exactas. Las fotos cambian de golpe: no
   incluye las transiciones naturales de la mano. Tras ver fallos de M/N se corrigió ese caso (antes: 120 de 124).
 - **Gesto de espacio** (mano abierta): reconocido el 93 % de las veces en 5 personas; 0,25 % de letras confundidas.
+- **Derecha o izquierda:** correcta en las 38 lecturas donde el detector halló la mano (24 fotos guía, normales y
+  reflejadas).
+- **Números 0–9:** entrenados con 2 061 fotos de 218 estudiantes y examinados con 700 de otras 5 manos: 98,3 %. La única
+  confusión repetida es 4↔5. Fotos con fondo liso: con cámara y movimiento puede ser menos.
+- **Gestos** en fotos reales de otras personas: 👍 93 % de 54, 👎 47 de 49. Falsos 👎 en 1 831 fotos peruanas: 0.
+- **👎 leído como P:** de 48 a 5 de 56 fotos (las 5 son brazos colgando), sin perder otras letras.
+- **Manos encontradas** en 240 fotos peruanas difíciles (A, E, G, M, N, P): de 160 a 177, sin manos inventadas en 40 fotos vacías.
+- **🤟 Letras ⇄ números:** 0 falsos en 4 345 fotos de letras y números (el pulgar de la U mide hasta 0,64 palmas; el umbral es 1,2).
+  Reconocido en 2 de 2 fotos reales: son muy pocas.
+- **Señas para exponer** (fotos de personas que no están en los ejemplos, junto con dos señas propias): hola 91 %, bienvenidos 92 %,
+  gracias 98 %, sí 82–98 %, no 94 %, muy bien 93 %, les presento 92 %, somos estudiantes 96 %, nos vemos 81 %. Dicha una por otra: 0–4 %.
+  «Nos vemos» de lado, junto a la oreja, no se reconoce: palma hacia la cámara. Estas fotos ayudaron a elegir las posturas.
+- **Descanso** (palma hacia la persona): reconocido en 126 de 137 fotos reales del dorso de la mano; 0 falsos en 1 606 fotos de letras.
+- **Prueba de punta a punta con fotos** (detector, dos manos y las señas propias): los diez números, una seña y el descanso salieron bien. No es una prueba con personas.
 - **Guía de dedos:** da por buena la postura en ~88 % de manos correctas y en ~5 % de letras distintas; la última
   palabra la tiene la red, no esa medida.
 - J, Ñ y Z con movimiento: **sin medir** (no hay datos reales).
 
-## Pruebas automatizadas: 118
+## Fluidez
+Dibujar un cuadro: de 34–52 a 5–7 ms. Abrir «Mis señas»: de 1 155 a 28–56 ms. Cambiar un ajuste ya no detiene el video (antes ~1,2 s).
+
+## Pruebas automatizadas: 140
 Reconocimiento, deletreo, guía, asistente inicial, ventana, enseñanza, paquetes (13 ataques), voz, cámara y red
 bloqueada. **Usan manos sintéticas o modelos: no miden precisión con personas.**
 
@@ -90,6 +112,7 @@ anterior con una sola mano buscada.
 |---|---|---|
 | Detector, 1 mano buscada | 57 ms | 29 ms |
 | Detector, 2 manos buscadas con 1 visible | 114–119 ms | 79–85 ms |
+| Detector adaptable, 1 mano visible (busca la segunda cada 0,35 s; 03-12) | 63 ms (antes 102 en la misma prueba) | — |
 | Detector sin manos | 63 ms | 55 ms |
 
 | Medida | Valor |

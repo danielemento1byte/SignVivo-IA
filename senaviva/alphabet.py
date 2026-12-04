@@ -4,12 +4,13 @@ Las mismas entradas se usan al entrenar (herramientas/entrenar_alfabeto.py) y en
 Entrada: puntos [21,3] isotrópicos (misma unidad en x, y, z), tal como se ven en la imagen.
 """
 from collections import deque
+from functools import lru_cache
 
 import numpy as np
 
 from .config import MODELS
 
-PATH = MODELS / 'alfabeto_lsp.npz'
+PATH, DIGITS_PATH = MODELS / 'alfabeto_lsp.npz', MODELS / 'numeros_lsp.npz'
 FINGERS = ((1, 2, 3, 4), (5, 6, 7, 8), (9, 10, 11, 12), (13, 14, 15, 16), (17, 18, 19, 20))
 FINGER_NAMES = ('pulgar', 'índice', 'medio', 'anular', 'meñique')
 JOINTS = np.array([(a, b, c) for f in FINGERS for a, b, c in zip((0,) + f[:-2], f[:-1], f[1:])])
@@ -22,6 +23,7 @@ WINDOW = .3           # segundos promediados
 GESTURE = 1.5         # segundos que se recuerdan para J, Ñ y Z
 MOVING_LETTERS = {'I': 'J', 'N': 'Ñ', 'M': 'Ñ', 'D': 'Z'}      # postura inicial -> letra con movimiento
 
+P_DOWN = .3           # la P apunta hacia abajo: en fotos peruanas, siempre más de .43; en un 👎, hasta .28
 TWINS = ('M', 'N')     # casi iguales: tres o dos dedos sobre el pulgar
 
 
@@ -52,6 +54,25 @@ def letter_features(hands):
     return np.concatenate([rel[:, 1:].reshape(len(a), -1), bend, gaps, reach], axis=1).astype(np.float32)
 
 
+@lru_cache(maxsize=1)
+def _first_layer():
+    with np.load(PATH, allow_pickle=False) as z:
+        return tuple(z[k].astype(np.float32) for k in ('mean', 'std', 'w0', 'b0'))
+
+
+def embed(hands):
+    """[N,21,3] -> [N,D] de largo 1: lo que «ve» la primera capa de la red. Sirve para comparar cualquier postura."""
+    x = letter_features(hands)
+    try:
+        mean, std, w, b = _first_layer()
+    except (OSError, KeyError, ValueError):
+        out = x[None]                                 # sin la red, se comparan los rasgos
+    else:
+        out = np.maximum(np.einsum('mnd,mdh->mnh', np.clip((x - mean[:, None]) / std[:, None], -6, 6), w) + b[:, None], 0)
+    out = out / np.maximum(np.linalg.norm(out, axis=2, keepdims=True), 1e-6)
+    return np.concatenate(out, axis=1) / np.sqrt(len(out))
+
+
 # ---------------------------------------------------------------- comparación con la guía
 def _extension(p, finger):
     """1 = dedo estirado, menor = doblado."""
@@ -77,7 +98,7 @@ def compare(hand, model):
     good = (per_finger < .6) & (np.abs(stretch) < .3)        # 88 % de manos correctas pasan; 5 % de otras
     similarity = float(np.clip(1.15 - per_finger.mean() / .8, 0, 1))
     if abs(turn) > 40:
-        return [False] * 5, 'Gira la mano como en el dibujo', min(similarity, .4)
+        return [False] * 5, 'Gira la mano como en la foto', min(similarity, .4)
     if good.all():
         return [True] * 5, '¡Así es! Mantenla un momento', similarity
     worst = int(np.argmax(np.where(good, 0, per_finger + np.abs(stretch))))
@@ -123,7 +144,11 @@ class Alphabet:
             if i < 2:
                 x = np.maximum(x, 0)
         e = np.exp(x - x.max(axis=1, keepdims=True))
-        return (e / e.sum(axis=1, keepdims=True)).mean(axis=0)
+        p = (e / e.sum(axis=1, keepdims=True)).mean(axis=0)
+        way = hand[[5, 9, 13, 17], :2].mean(axis=0) - hand[0, :2]
+        if 'P' in self.labels and way[1] < P_DOWN * np.linalg.norm(way):
+            p[self.labels.index('P')] = 0.            # así un 👎 mal hecho no se lee como P
+        return p
 
     def predict(self, hand, now):
         """hand [21,3] isotrópico -> (letra o None, confianza)."""

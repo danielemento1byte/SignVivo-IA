@@ -19,9 +19,18 @@ $voz = New-Object System.Speech.Synthesis.SpeechSynthesizer
 $es = $voz.GetInstalledVoices() | Where-Object { $_.Enabled -and $_.VoiceInfo.Culture.Name -like 'es*' } | Select-Object -First 1
 if ($es) { $voz.SelectVoice($es.VoiceInfo.Name) }
 [Console]::Out.WriteLine('LISTO ' + $voz.Voice.Name + ' | ' + $voz.Voice.Culture.Name)
+$rapido = New-Object System.Speech.Synthesis.PromptStyle([System.Speech.Synthesis.PromptRate]::Fast)
 while (($linea = [Console]::In.ReadLine()) -ne $null) {
   try {
-    $voz.Speak([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($linea)))
+    $texto = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($linea))
+    $voz.SpeakAsyncCancelAll()
+    if ($texto[0] -eq [char]1) {
+      $letra = New-Object System.Speech.Synthesis.PromptBuilder($voz.Voice.Culture)
+      $letra.StartStyle($rapido)
+      $letra.AppendTextWithHint($texto.Substring(1), [System.Speech.Synthesis.SayAs]::SpellOut)
+      $letra.EndStyle()
+      [void]$voz.SpeakAsync($letra)
+    } else { $voz.Speak($texto) }
     [Console]::Out.WriteLine('OK')
   } catch { [Console]::Out.WriteLine('ERROR') }
 }
@@ -49,10 +58,12 @@ class VoiceSpeaker:
         self._thread = threading.Thread(target=self._worker, name='voz', daemon=True)
         self._thread.start()
 
-    def say(self, text) -> bool:
+    def say(self, text, letter=False) -> bool:
+        """`letter`: se dice su nombre y lo siguiente la interrumpe; así nunca se acumula retraso."""
         message = ' '.join(str(text).split())[:MAX_CHARS]
         if not self.enabled or not message or self._stop.is_set():
             return False
+        message = '\x01' * letter + message
         while True:
             try:
                 self._jobs.put_nowait(message)

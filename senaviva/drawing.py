@@ -1,14 +1,19 @@
 """Dibujo de manos a partir de puntos: guía de letras, señas propias y dedos sobre la cámara.
 
-No usa fotos de nadie.
+Las señas propias se dibujan solo con puntos; las letras usan fotos de uso libre.
 """
 import numpy as np
 
+from .config import MODELS
+
+GUIDE_PATH = MODELS / 'guia_lsp.npz'
 FINGERS = ((1, 2, 3, 4), (5, 6, 7, 8), (9, 10, 11, 12), (13, 14, 15, 16), (17, 18, 19, 20))
 PALM = (0, 1, 2, 5, 9, 13, 17)
 CONNECTIONS = ((0, 1), (0, 5), (5, 9), (9, 13), (13, 17), (0, 17)) + tuple(
     (a, b) for f in FINGERS for a, b in zip(f, f[1:]))
 SKIN, EDGE, BACK = (236, 208, 168), (92, 58, 30), (32, 18, 11)          # BGR; tono neutro
+# un color por dedo: pulgar amarillo, índice celeste, medio naranja, anular violeta, meñique rosado
+COLOURS = ((60, 220, 255), (255, 200, 70), (60, 150, 255), (255, 130, 190), (200, 170, 255))
 GOOD, BAD, ARROW = (110, 222, 74), (80, 110, 250), (74, 233, 255)
 ARROWS = {                                                             # letras con movimiento
     'J': [(.80, .12), (.80, .55), (.66, .80), (.42, .84), (.24, .70)],
@@ -17,8 +22,12 @@ ARROWS = {                                                             # letras 
 }
 
 
+def _tone(colour, k):
+    return tuple(int(v * k) for v in colour)
+
+
 def _paint(img, q, depth, palm, k, marks=None):
-    """Una mano rellena. `q` en píxeles; los dedos doblados tapan la palma, o al revés."""
+    """Una mano rellena con un color por dedo; lo más cercano tapa a lo demás."""
     import cv2
 
     def at(i):
@@ -31,11 +40,13 @@ def _paint(img, q, depth, palm, k, marks=None):
         cv2.polylines(img, [hull], True, SKIN, max(int(palm * .46), 1), cv2.LINE_AA)
 
     def draw_finger(f):
-        colour = SKIN if not marks else GOOD if marks[f] else BAD
-        chain, width = FINGERS[f], palm * (.34 if f == 0 else .30)
-        for a, b, taper in zip(chain, chain[1:], (1., .93, .86)):
-            cv2.line(img, at(a), at(b), EDGE, int(width * taper) + 4 * k, cv2.LINE_AA)
-            cv2.line(img, at(a), at(b), colour, max(int(width * taper), 1), cv2.LINE_AA)
+        colour = COLOURS[f] if not marks else GOOD if marks[f] else BAD
+        chain, width = FINGERS[f], int(palm * (.34 if f == 0 else .3))
+        # la base y la punta por separado: si el dedo se dobla, la punta se ve encima
+        for part, shade in ((chain[:2], .72), (chain[1:], 1.)):
+            line = np.array([at(i) for i in part], np.int32)
+            cv2.polylines(img, [line], False, EDGE, width + 4 * k, cv2.LINE_AA)
+            cv2.polylines(img, [line], False, _tone(colour, shade), max(width, 1), cv2.LINE_AA)
 
     order = [(float(depth[list(PALM)].mean()), None)]
     order += [(float(depth[list(c[1:])].mean()), f) for f, c in enumerate(FINGERS)]
@@ -57,13 +68,56 @@ def draw_hand(points, size, marks=None, letter='', k=3):
     palm = _palm_size(p)
     scale = s * .9 / max(float((high - low).max()) + .5 * palm, 1e-4)
     _paint(img, (p[:, :2] - (low + high) / 2) * scale + s / 2, p[:, 2], palm * scale, k, marks)
-    path = ARROWS.get(letter)
-    if path:
-        line = [(int(x * s), int(y * s)) for x, y in path]
-        for a, b in zip(line, line[1:-1]):
-            cv2.line(img, a, b, ARROW, 4 * k, cv2.LINE_AA)
-        cv2.arrowedLine(img, line[-2], line[-1], ARROW, 4 * k, cv2.LINE_AA, tipLength=.3)
+    _arrow(img, letter, 4 * k)
     return cv2.resize(img, (size, size), interpolation=cv2.INTER_AREA)
+
+
+def _arrow(img, letter, thick):
+    """Recorrido de las letras que se hacen con movimiento."""
+    import cv2
+    line = [(int(x * img.shape[1]), int(y * img.shape[0])) for x, y in ARROWS.get(letter, ())]
+    if line:
+        for colour, width in (((0, 0, 0), thick + 4), (ARROW, thick)):
+            for a, b in zip(line, line[1:-1]):
+                cv2.line(img, a, b, colour, width, cv2.LINE_AA)
+            cv2.arrowedLine(img, line[-2], line[-1], colour, width, cv2.LINE_AA, tipLength=.3)
+
+
+class PhotoGuide:
+    """Fotos reales de cada letra (modelos/guia_lsp.npz) con los dedos marcados por color."""
+
+    def __init__(self, path=GUIDE_PATH):
+        self.tiles = {}
+        if path.is_file():
+            import cv2
+            with np.load(path, allow_pickle=False) as z:
+                sheet, points = cv2.imdecode(z['sheet'], 1), z['points']
+                side = sheet.shape[1] // 6
+                for i, letter in enumerate(z['letters'].tolist()):
+                    y, x = divmod(i, 6)
+                    self.tiles[letter] = sheet[y * side:(y + 1) * side, x * side:(x + 1) * side], points[i]
+            for letter, start in (('J', 'I'), ('Ñ', 'N'), ('Z', 'D')):
+                self.tiles[letter] = self.tiles[start]
+
+    def draw(self, letter, size, mirror=False, marks=None, k=2):
+        import cv2
+        image, points = self.tiles[letter]
+        s = size * k
+        img = cv2.resize(image, (s, s), interpolation=cv2.INTER_CUBIC)
+        q = points * (s / image.shape[0])
+        if mirror:
+            img, q = img[:, ::-1].copy(), np.column_stack([s - 1 - q[:, 0], q[:, 1]])
+        layer = img.copy()
+        for f, chain in enumerate(FINGERS):
+            wrong = bool(marks) and not marks[f]
+            colour = COLOURS[f] if not marks else BAD if wrong else GOOD
+            width = max(int(size / (18 if wrong else 34)), 2) * k        # solo las puntas: las líneas taparían la pose
+            tip = tuple(int(v) for v in np.rint(q[chain[-1]]))
+            cv2.circle(layer, tip, width, (20, 12, 8), -1, cv2.LINE_AA)
+            cv2.circle(layer, tip, width - k, colour, -1, cv2.LINE_AA)
+        img = cv2.addWeighted(layer, .8, img, .2, 0)
+        _arrow(img, letter, 4 * k)
+        return cv2.resize(img, (size, size), interpolation=cv2.INTER_AREA)
 
 
 def scene_view(frames):
@@ -90,22 +144,43 @@ def draw_scene(hands, size, view, k=2):
     return cv2.resize(img, (size, size), interpolation=cv2.INTER_AREA)
 
 
-def draw_on_camera(frame, raw, marks=()):
+TAGS = {'letras': 'ABC', 'numeros': '123', 'senas': 'SENAS', 'nada': 'X', 'descanso': 'zZz'}
+
+
+def _tag(frame, text, at, thick):
+    """Qué hace esa mano, escrito bajo la muñeca."""
+    import cv2
+    size = thick * .3
+    (w, h), _ = cv2.getTextSize(text, cv2.FONT_HERSHEY_SIMPLEX, size, thick)
+    x = min(max(at[0] - w // 2, 4), max(frame.shape[1] - w - 4, 4))
+    y = min(at[1] + 2 * h, frame.shape[0] - 6)
+    for colour, width in (((0, 0, 0), thick + 4), (ARROW, thick)):
+        cv2.putText(frame, text, (x, y), cv2.FONT_HERSHEY_SIMPLEX, size, colour, width, cv2.LINE_AA)
+        if text == 'SENAS':                              # la fuente no tiene Ñ
+            left = x + cv2.getTextSize('SE', cv2.FONT_HERSHEY_SIMPLEX, size, thick)[0][0]
+            cv2.line(frame, (left + h // 4, y - int(1.35 * h)), (left + h, y - int(1.35 * h)), colour, width, cv2.LINE_AA)
+
+
+def draw_on_camera(frame, raw, marks=(), tags=('', '')):
     """Esqueleto sobre la imagen; con `marks`, verde = dedo correcto y rojo = por corregir."""
     import cv2
     h, w = frame.shape[:2]
     thick = max(2, w // 260)
-    for hand in raw:
+    fingers = marks
+    for hand, tag in zip(raw, tags):
         if not np.isfinite(hand).all():
             continue
+        marks = fingers if tag in ('', 'letras', 'numeros') else ()
         q = [(int(x * w), int(y * h)) for x, y in hand[:, :2]]
         for a, b in CONNECTIONS:
             finger = next((i for i, f in enumerate(FINGERS) if a in f and b in f), None)
-            colour = SKIN if not marks or finger is None else GOOD if marks[finger] else BAD
+            colour = SKIN if finger is None else COLOURS[finger] if not marks else GOOD if marks[finger] else BAD
             cv2.line(frame, q[a], q[b], (0, 0, 0), thick + 3, cv2.LINE_AA)
             cv2.line(frame, q[a], q[b], colour, thick + (1 if marks and finger is not None else 0), cv2.LINE_AA)
         for i, point in enumerate(q):
             finger = next((n for n, f in enumerate(FINGERS) if i in f), None)
-            colour = SKIN if not marks or finger is None else GOOD if marks[finger] else BAD
+            colour = SKIN if finger is None else COLOURS[finger] if not marks else GOOD if marks[finger] else BAD
             cv2.circle(frame, point, thick + 1, colour, -1, cv2.LINE_AA)
+        if tag:
+            _tag(frame, TAGS[tag], q[0], thick)
     return frame
